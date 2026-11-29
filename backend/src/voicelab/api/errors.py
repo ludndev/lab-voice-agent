@@ -1,0 +1,178 @@
+"""RFC 9457 problem details (`application/problem+json`) with stable machine codes."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from http import HTTPStatus
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+PROBLEM_MEDIA_TYPE = "application/problem+json"
+PROBLEM_TYPE_PREFIX = "urn:voicelab:problem:"
+
+
+class ErrorCode:
+    """Stable `code` values. Clients match on these, never on `title` or `detail`."""
+
+    BAD_REQUEST = "bad_request"
+    UNAUTHORIZED = "unauthorized"
+    FORBIDDEN = "forbidden"
+    NOT_FOUND = "not_found"
+    METHOD_NOT_ALLOWED = "method_not_allowed"
+    CONFLICT = "conflict"
+    VALIDATION_ERROR = "validation_error"
+    TOO_MANY_REQUESTS = "too_many_requests"
+    INTERNAL_ERROR = "internal_error"
+    SERVICE_UNAVAILABLE = "service_unavailable"
+    HTTP_ERROR = "http_error"
+
+
+_CODE_BY_STATUS = {
+    400: ErrorCode.BAD_REQUEST,
+    401: ErrorCode.UNAUTHORIZED,
+    403: ErrorCode.FORBIDDEN,
+    404: ErrorCode.NOT_FOUND,
+    405: ErrorCode.METHOD_NOT_ALLOWED,
+    409: ErrorCode.CONFLICT,
+    422: ErrorCode.VALIDATION_ERROR,
+    429: ErrorCode.TOO_MANY_REQUESTS,
+    500: ErrorCode.INTERNAL_ERROR,
+    503: ErrorCode.SERVICE_UNAVAILABLE,
+}
+
+
+class FieldError(BaseModel):
+    """One invalid field. The offending input value is never included."""
+
+    loc: list[str | int] = Field(description="Location of the field, e.g. ['body', 'name'].")
+    msg: str
+    type: str
+
+
+class ProblemDetail(BaseModel):
+    """RFC 9457 problem details plus the stable `code` extension member."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "type": "urn:voicelab:problem:unauthorized",
+                    "title": "Unauthorized",
+                    "status": 401,
+                    "detail": "Missing or invalid bearer token.",
+                    "instance": "/v1/status",
+                    "code": "unauthorized",
+                }
+            ]
+        }
+    )
+
+    type: str = Field(description="URI reference identifying the problem type.")
+    title: str = Field(description="Short summary, stable for a given type.")
+    status: int = Field(description="HTTP status code.")
+    detail: str = Field(description="Explanation specific to this occurrence.")
+    instance: str = Field(description="Request path of this occurrence.")
+    code: str = Field(description="Stable machine-readable error code.")
+    errors: list[FieldError] | None = Field(
+        default=None, description="Per-field errors (validation_error only)."
+    )
+
+
+# Declared on every /v1 router (see auth.v1_router). main.py moves the schema to the
+# application/problem+json media type in the generated OpenAPI document.
+PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {
+        "model": ProblemDetail,
+        "description": "Missing or invalid bearer token (`code`: `unauthorized`).",
+    },
+    422: {
+        "model": ProblemDetail,
+        "description": "Validation error (`code`: `validation_error`).",
+    },
+}
+
+
+class ApiError(Exception):
+    """Domain error carrying a stable `code`. Raise it from routes and services."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        detail: str,
+        *,
+        title: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.code = code
+        self.detail = detail
+        self.title = title
+        self.headers = headers
+
+
+def problem_response(
+    request: Request,
+    status_code: int,
+    code: str,
+    detail: str,
+    *,
+    title: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    errors: list[dict[str, Any]] | None = None,
+) -> JSONResponse:
+    body: dict[str, Any] = {
+        "type": f"{PROBLEM_TYPE_PREFIX}{code}",
+        "title": title or _phrase(status_code),
+        "status": status_code,
+        "detail": detail,
+        "instance": request.url.path,
+        "code": code,
+    }
+    if errors is not None:
+        body["errors"] = errors
+    return JSONResponse(
+        body, status_code=status_code, headers=headers, media_type=PROBLEM_MEDIA_TYPE
+    )
+
+
+def _phrase(status_code: int) -> str:
+    try:
+        return HTTPStatus(status_code).phrase
+    except ValueError:
+        return "Error"
+
+
+async def _api_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, ApiError)
+    return problem_response(
+        request, exc.status_code, exc.code, exc.detail, title=exc.title, headers=exc.headers
+    )
+
+
+async def _http_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, StarletteHTTPException)
+    code = _CODE_BY_STATUS.get(exc.status_code, ErrorCode.HTTP_ERROR)
+    detail = exc.detail if isinstance(exc.detail, str) else _phrase(exc.status_code)
+    return problem_response(request, exc.status_code, code, detail, headers=exc.headers)
+
+
+async def _validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RequestValidationError)
+    # Only loc/msg/type: `input` and `ctx` can contain what the client sent.
+    errors = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return problem_response(
+        request, 422, ErrorCode.VALIDATION_ERROR, "The request is invalid.", errors=errors
+    )
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(ApiError, _api_error_handler)
+    app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)

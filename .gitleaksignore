@@ -1,0 +1,6 @@
+# Fingerprints of findings that are NOT secrets. Add an entry only after checking that the value
+# is fabricated or already revoked, and say why. Never ignore a real credential: revoke it.
+
+# Fabricated placeholder used by the log-redaction test in the first commit of PR #13 (later
+# reworded). It never was a valid Slack token.
+817a427f72f32c8dedceb52f5b3540dd2f19a93d:backend/tests/test_api_app.py:slack-app-token:373

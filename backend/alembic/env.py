@@ -78,10 +78,13 @@ async def run_async_migrations() -> None:
         def _emit_begin(conn: Connection) -> None:
             conn.exec_driver_sql("BEGIN")
 
-    async with engine.connect() as connection:
-        await connection.run_sync(do_run_migrations)
-        await connection.commit()
-    await engine.dispose()
+    try:
+        async with engine.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+            await connection.commit()
+    finally:
+        # Also on failure: an open connection would outlive the loop of asyncio.run.
+        await engine.dispose()
 
 
 if context.is_offline_mode():

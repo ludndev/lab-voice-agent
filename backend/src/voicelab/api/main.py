@@ -1,0 +1,156 @@
+"""FastAPI application factory.
+
+`app = create_app()` is deliberately not defined at import time: building the app reads the
+settings (and fails on an invalid configuration). The only supported launch command is
+`voicelab-api` (`run()`, also `make dev-api`): a raw `uvicorn` command would use uvicorn's
+access log, which prints query strings (possible tokens).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import structlog
+import uvicorn
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
+
+from voicelab.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
+from voicelab.api.middleware import RequestLogMiddleware
+from voicelab.api.registry import ROUTERS
+from voicelab.core.config import Settings, get_settings
+from voicelab.core.db import create_engine, create_session_factory
+from voicelab.core.logs import configure_logging
+from voicelab.core.migrations import run_migrations
+from voicelab.core.seed import seed_defaults
+
+API_VERSION = "0.1.0"
+API_DESCRIPTION = (
+    "API of the voice lab: agent profile, model providers and calls. "
+    "Authenticate with `Authorization: Bearer <ADMIN_API_KEY>` on `/v1/*`. "
+    "Errors are `application/problem+json` (RFC 9457) with a stable `code`."
+)
+CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+CORS_HEADERS = ["Authorization", "Content-Type"]
+
+log = structlog.get_logger("voicelab.api")
+
+
+def generate_operation_id(route: APIRoute) -> str:
+    """Stable camelCase operationId from the handler name (`list_calls` -> `listCalls`)."""
+    return re.sub(r"_([a-z0-9])", lambda m: m.group(1).upper(), route.name)
+
+
+def mount_static(app: FastAPI) -> None:
+    """Hook for the admin static export (T-035, served by T-053).
+
+    The `StaticFiles` mount at `/` catches every path, so it must be registered after all
+    routers: add it here, never before the `include_router` loop in `create_app`.
+    """
+
+
+def _use_problem_media_type(app: FastAPI) -> None:
+    """FastAPI documents `responses[..].model` under application/json: move ProblemDetail."""
+    original = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        if app.openapi_schema is None:
+            schema = original()
+            for path_item in schema.get("paths", {}).values():
+                for operation in path_item.values():
+                    for response in operation.get("responses", {}).values():
+                        content = response.get("content", {})
+                        media = content.get("application/json")
+                        if media and media.get("schema", {}).get("$ref", "").endswith(
+                            "/ProblemDetail"
+                        ):
+                            response["content"] = {PROBLEM_MEDIA_TYPE: media}
+        assert app.openapi_schema is not None
+        return app.openapi_schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    if "*" in settings.cors_origins:
+        raise ValueError("CORS_ORIGINS must list explicit origins: '*' is not allowed")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        url = settings.get_database_url()
+        # Alembic's async env.py starts its own event loop: run it off this one.
+        await asyncio.to_thread(run_migrations, url)
+        engine = create_engine(url)
+        session_factory = create_session_factory(engine)
+        async with session_factory() as session:
+            await seed_defaults(session)
+        app.state.engine = engine
+        app.state.session_factory = session_factory
+        log.info("api_started", app_env=settings.app_env)
+        try:
+            yield
+        finally:
+            await engine.dispose()
+            log.info("api_stopped")
+
+    app = FastAPI(
+        title="voicelab API",
+        version=API_VERSION,
+        description=API_DESCRIPTION,
+        docs_url=None,  # the docs UI is Scalar at /scalar (T-023)
+        redoc_url=None,
+        openapi_url="/openapi.json",
+        generate_unique_id_function=generate_operation_id,
+        lifespan=lifespan,
+    )
+    app.state.settings = settings
+    configure_logging(settings.app_env)
+
+    install_error_handlers(app)
+    # Added first = innermost. CORS goes last so it is outermost and answers preflights itself.
+    app.add_middleware(RequestLogMiddleware)
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_methods=CORS_METHODS,
+            allow_headers=CORS_HEADERS,
+            allow_credentials=False,  # Bearer header, no cookies
+        )
+
+    for router in ROUTERS:
+        app.include_router(router)
+    mount_static(app)  # always after the routers
+    _use_problem_media_type(app)
+    return app
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"{name} must be an integer port number") from None
+
+
+def run() -> None:
+    """Console entry point (`voicelab-api`). `API_RELOAD=1` enables auto-reload (`make dev-api`)."""
+    # log_config=None: our JSON logging replaces uvicorn's; access_log=False: the request
+    # middleware already logs each request (uvicorn's would include the query string).
+    uvicorn.run(
+        "voicelab.api.main:create_app",
+        factory=True,
+        host=os.environ.get("API_HOST", "0.0.0.0"),  # noqa: S104 (container behind the proxy)
+        port=_int_env("API_PORT", 8000),
+        reload=os.environ.get("API_RELOAD") == "1",
+        log_config=None,
+        access_log=False,
+        log_level="info",
+    )
