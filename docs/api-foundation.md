@@ -45,6 +45,8 @@ Toute erreur est un `application/problem+json` avec `type` (`urn:voicelab:proble
 - `GET /readyz` : sans authentification, vérifie la base (`SELECT 1`) et LiveKit (chaque vérification est limitée à 2 s avec `asyncio.wait_for`, les deux en parallèle ; GET HTTP sur `LIVEKIT_URL`, `ws://` converti en `http://` et `wss://` en `https://` ; toute réponse HTTP compte comme joignable). `200 {"status": "ready", "checks": {...}}` ou `503 {"status": "not_ready", "checks": {"database": "ok|fail", "livekit": "ok|fail"}}`. Seuls des statuts sont renvoyés ; les logs contiennent le nom de la classe d'exception, jamais son message (qui peut contenir une URL avec identifiants). Opération `getReadiness` ; `HEAD` est accepté (hors schéma). Les tests remplacent la sonde et la session via `app.dependency_overrides` (`get_livekit_probe`, `get_db_session`).
 - Le 503 est un JSON de statut (`ReadyResponse`) et non un problem+json : les sondes d'orchestration lisent le détail par dépendance.
 
+Les routes de configuration (T-022) sont décrites dans [api-routes.md](api-routes.md).
+
 ## Sources
 
 - FastAPI, lifespan : https://fastapi.tiangolo.com/advanced/events/
