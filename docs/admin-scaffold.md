@@ -18,7 +18,7 @@ Autres règles : thème clair/sombre automatique (`prefers-color-scheme`, aucun 
 
 - `pnpm gen:api` exécute `openapi-typescript ../openapi.json -o src/api/schema.d.ts`. Sortie déterministe, committée. La CI régénère puis échoue sur `git diff --exit-code -- src/api/schema.d.ts` : une PR qui change une route backend doit relancer `make regen`.
 - `src/lib/api.ts` crée le client `openapi-fetch` (`getApiClient()`, asynchrone car `baseUrl` vient de `config.json`) avec un middleware `Authorization: Bearer <clé>`.
-- La clé admin est tenue par un petit détenteur en mémoire (`getAdminKey`, `setAdminKey`, `clearAdminKey`), recopié dans `sessionStorage` (vidé à la fermeture de l'onglet) pour survivre à un rechargement. **Jamais `localStorage`** : une règle ESLint l'interdit. Tous les accès au stockage sont sous `try/catch` (stockage bloqué : la clé reste en mémoire). L'écran de connexion est T-050.
+- La clé admin est tenue par un petit détenteur en mémoire (`getAdminKey`, `setAdminKey`, `clearAdminKey`), recopié dans `sessionStorage` (vidé à la fermeture de l'onglet) pour survivre à un rechargement. **Jamais `localStorage`** : une règle ESLint l'interdit (`localStorage`, `window.`, `globalThis.` et `self.localStorage`, vérifié par `src/lib/eslint-rules.test.ts`). `pnpm lint` échoue au moindre avertissement (`--max-warnings=0`), règles `jsx-a11y` comprises. Tous les accès au stockage sont sous `try/catch` (stockage bloqué : la clé reste en mémoire). L'écran de connexion et la gestion de session sont décrits dans [admin-shell.md](admin-shell.md) (T-050).
 - `src/lib/api.typecheck.ts` est un test de compilation (inclus dans `pnpm typecheck`) : appels réels à `getStatus` et `listProviders`, et deux `@ts-expect-error` (chemin inconnu, `kind` invalide). Un changement incompatible du contrat casse `tsc`.
 - Tests unitaires (vitest, environnement node, sans jsdom) : `src/lib/*.test.ts` pour la configuration et le détenteur de clé. vitest est justifié par ces tests légers ; `pnpm test`.
 
@@ -56,6 +56,10 @@ Vérifiées sur le registre npm le 2026-11-29 ; toutes ont au moins deux semaine
 
 **ESLint 10** : la documentation Next précise qu'`eslint-config-next` supporte ESLint 9 et 10 (depuis 16.4.0). `pnpm peers check` signale pourtant `eslint-plugin-import`, `eslint-plugin-jsx-a11y` et `eslint-plugin-react` (leurs peers n'incluent pas encore ESLint 10) et `openapi-typescript` (peer `typescript ^5.x`) : simples avertissements, `pnpm lint`, `typecheck` et `gen:api` fonctionnent. `livekit-client` est volontairement absent : T-038 l'ajoutera.
 
+## CSP future
+
+Les pages exportées par Next contiennent des scripts en ligne (amorçage et données RSC). Une future politique `Content-Security-Policy` devra donc autoriser ces scripts par empreintes (hashes) ou par `'unsafe-inline'` ; `script-src 'self'` seul casserait les pages.
+
 ## Commandes
 
 `make install`, `make dev-admin`, `make build-admin`, `make gen-api`, `make test-admin`, `make lint` (ruff, ESLint, tsc), `make regen` (`openapi.json` puis `schema.d.ts`). Le hook pre-commit `admin-lint` lance `pnpm --dir admin lint` quand des fichiers de `admin/` changent ; il est ignoré avec un message tant que `admin/node_modules` est absent (la CI le lint dans le job `admin`).
@@ -67,4 +71,5 @@ Vérifiées sur le registre npm le 2026-11-29 ; toutes ont au moins deux semaine
 - Tailwind CSS avec Next.js : https://tailwindcss.com/docs/installation/framework-guides/nextjs
 - openapi-fetch : https://openapi-ts.dev/openapi-fetch/ et https://openapi-ts.dev/openapi-fetch/middleware-auth
 - openapi-typescript : https://openapi-ts.dev/introduction
+- Coque d'administration (T-050) : voir les sources de [admin-shell.md](admin-shell.md)
 - Starlette, `StaticFiles` : https://www.starlette.io/staticfiles/

@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-035
 - **Branch:** `feat/t-050-admin-shell-auth`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Tailwind layout, FR navigation, admin-key screen (sessionStorage, never localStorage), typed client usage. No second scaffold.

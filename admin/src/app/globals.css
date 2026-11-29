@@ -7,7 +7,11 @@
   --foreground: #171717;
   --muted: #5c5c66;
   --border: #d4d4dc;
+  --field: #767680;
   --accent: #1d4ed8;
+  --on-accent: #ffffff;
+  --surface: #f1f1f5;
+  --danger: #b42318;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -16,7 +20,11 @@
     --foreground: #ededf0;
     --muted: #a0a0ab;
     --border: #2e2e38;
+    --field: #80808c;
     --accent: #8ab4ff;
+    --on-accent: #0e0e12;
+    --surface: #1a1a22;
+    --danger: #ff8a80;
   }
 }
 
@@ -25,7 +33,11 @@
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-field: var(--field);
   --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-surface: var(--surface);
+  --color-danger: var(--danger);
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
@@ -33,6 +45,10 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+}
+
+main:focus {
+  outline: none; /* the skip link target takes focus programmatically */
 }
 
 a:focus-visible,
