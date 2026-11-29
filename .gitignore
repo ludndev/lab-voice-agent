@@ -20,3 +20,4 @@ admin/.next/
 admin/next-env.d.ts
 *.tsbuildinfo
 .DS_Store
+.claude/
