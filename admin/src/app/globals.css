@@ -7,6 +7,7 @@
   --foreground: #171717;
   --muted: #5c5c66;
   --border: #d4d4dc;
+  --field: #767680;
   --accent: #1d4ed8;
   --on-accent: #ffffff;
   --surface: #f1f1f5;
@@ -19,6 +20,7 @@
     --foreground: #ededf0;
     --muted: #a0a0ab;
     --border: #2e2e38;
+    --field: #80808c;
     --accent: #8ab4ff;
     --on-accent: #0e0e12;
     --surface: #1a1a22;
@@ -31,6 +33,7 @@
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-border: var(--border);
+  --color-field: var(--field);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
   --color-surface: var(--surface);

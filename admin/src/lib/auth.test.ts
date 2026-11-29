@@ -8,8 +8,13 @@ import {
   setAdminKey,
   setUnauthorizedHandler,
 } from "@/lib/api";
-import { EMPTY_KEY_MESSAGE, SESSION_ENDED_MESSAGE, createAuthController } from "@/lib/auth";
-import { NETWORK_ERROR_MESSAGE } from "@/lib/problem";
+import {
+  EMPTY_KEY_MESSAGE,
+  OFFLINE_WARNING,
+  SESSION_ENDED_MESSAGE,
+  createAuthController,
+} from "@/lib/auth";
+import { INVALID_KEY_FORMAT_MESSAGE, NETWORK_ERROR_MESSAGE } from "@/lib/problem";
 
 class MemoryStorage {
   data = new Map<string, string>();
@@ -53,11 +58,93 @@ describe("auth controller", () => {
     expect(auth.getState()).toEqual({ status: "anonymous" });
   });
 
-  it("restores a key from sessionStorage", () => {
+  it("restores a valid key from sessionStorage after a background check", async () => {
     session.setItem(ADMIN_KEY_STORAGE_KEY, "stored");
+    const validate = vi.fn(ok);
+    const auth = createAuthController({ validate });
+    auth.init();
+    expect(auth.getState().status).toBe("loading");
+    await vi.waitFor(() => expect(auth.getState().status).toBe("authenticated"));
+    expect(validate).toHaveBeenCalledWith("stored");
+    expect(auth.getState().warning).toBeUndefined();
+    expect(auth.getState().focus).toBeUndefined();
+  });
+
+  it("logs out when the restored key was revoked", async () => {
+    session.setItem(ADMIN_KEY_STORAGE_KEY, "revoked");
+    const auth = createAuthController({
+      validate: async () => ({ ok: false, reason: "unauthorized", message: "refusée" }),
+    });
+    auth.init();
+    await vi.waitFor(() => expect(auth.getState().status).toBe("anonymous"));
+    expect(auth.getState().notice).toBe(SESSION_ENDED_MESSAGE);
+    expect(getAdminKey()).toBeUndefined();
+    expect(session.getItem(ADMIN_KEY_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps the session with a warning when the API is unreachable on restore", async () => {
+    session.setItem(ADMIN_KEY_STORAGE_KEY, "offline");
+    const auth = createAuthController({
+      validate: async () => ({ ok: false, reason: "network", message: NETWORK_ERROR_MESSAGE }),
+    });
+    auth.init();
+    await vi.waitFor(() => expect(auth.getState().status).toBe("authenticated"));
+    expect(auth.getState().warning).toBe(OFFLINE_WARNING);
+    expect(getAdminKey()).toBe("offline");
+  });
+
+  it("ignores a late restore answer after a logout", async () => {
+    session.setItem(ADMIN_KEY_STORAGE_KEY, "slow");
+    let release: (check: { ok: true }) => void = () => {};
+    const auth = createAuthController({
+      validate: () => new Promise((resolve) => (release = resolve)),
+    });
+    auth.init();
+    auth.logout();
+    release({ ok: true });
+    await Promise.resolve();
+    expect(auth.getState().status).toBe("anonymous");
+  });
+
+  it("sends one validation request for two quick submits", async () => {
+    let release: (check: { ok: true }) => void = () => {};
+    const validate = vi.fn(() => new Promise<{ ok: true }>((resolve) => (release = resolve)));
+    const auth = createAuthController({ validate });
+    auth.init();
+    const first = auth.login("k");
+    const second = auth.login("k");
+    release({ ok: true });
+    expect(await first).toEqual({ ok: true });
+    expect(await second).toEqual({ ok: true });
+    expect(validate).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a new login after a rejected one (no stale pending result)", async () => {
+    const validate = vi.fn(ok);
+    const auth = createAuthController({ validate });
+    auth.init();
+    expect(await auth.login("clé")).toMatchObject({ ok: false });
+    expect(await auth.login("good")).toEqual({ ok: true });
+    expect(validate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a non-ASCII key before any request, without echoing it", async () => {
+    const validate = vi.fn(ok);
+    const auth = createAuthController({ validate });
+    auth.init();
+    const result = await auth.login("clé-secrète-é");
+    expect(result).toEqual({ ok: false, message: INVALID_KEY_FORMAT_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("secrète");
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  it("asks for focus on the content after a login and on the key field after a logout", async () => {
     const auth = createAuthController({ validate: ok });
     auth.init();
-    expect(auth.getState().status).toBe("authenticated");
+    await auth.login("k");
+    expect(auth.getState().focus).toBe("main");
+    auth.logout();
+    expect(auth.getState().focus).toBe("key");
   });
 
   it("stores the key after validation, never in localStorage", async () => {
@@ -97,7 +184,7 @@ describe("auth controller", () => {
     auth.init();
     await auth.login("k");
     auth.logout();
-    expect(auth.getState()).toEqual({ status: "anonymous" });
+    expect(auth.getState()).toEqual({ status: "anonymous", focus: "key" });
     expect(getAdminKey()).toBeUndefined();
     expect(session.getItem(ADMIN_KEY_STORAGE_KEY)).toBeNull();
   });
@@ -123,7 +210,7 @@ describe("auth controller", () => {
       fetch: async () => Response.json({ code: "unauthorized" }, { status: 401 }),
     });
     expect(res.response.status).toBe(401);
-    expect(auth.getState()).toEqual({ status: "anonymous", notice: SESSION_ENDED_MESSAGE });
+    expect(auth.getState()).toEqual({ status: "anonymous", notice: SESSION_ENDED_MESSAGE, focus: "key" });
     expect(getAdminKey()).toBeUndefined();
     expect(session.getItem(ADMIN_KEY_STORAGE_KEY)).toBeNull();
   });
@@ -150,6 +237,13 @@ describe("checkAdminKey", () => {
     expect(result).toMatchObject({ ok: false, reason: "unauthorized" });
     expect(JSON.stringify(result)).not.toContain("super-secret");
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("refuses a non-ASCII key without calling fetch (Headers would throw)", async () => {
+    const fetchImpl = vi.fn();
+    const result = await checkAdminKey("https://api.test", "clé", fetchImpl);
+    expect(result).toEqual({ ok: false, reason: "invalid_format", message: INVALID_KEY_FORMAT_MESSAGE });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("reports a network error distinctly", async () => {

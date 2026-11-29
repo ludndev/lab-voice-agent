@@ -11,6 +11,8 @@ import {
 export interface AuthValue {
   status: AuthState["status"];
   notice: string | undefined;
+  warning: string | undefined;
+  focus: AuthState["focus"];
   login: (key: string) => Promise<LoginResult>;
   logout: () => void;
 }
@@ -35,6 +37,8 @@ export function useAuth(): AuthValue {
   return {
     status: state.status,
     notice: state.notice,
+    warning: state.warning,
+    focus: state.focus,
     login: controller.login,
     logout: () => controller.logout(),
   };

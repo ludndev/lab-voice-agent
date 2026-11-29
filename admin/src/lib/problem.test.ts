@@ -48,6 +48,20 @@ describe("problemMessage", () => {
     expect(problemMessage(undefined)).toBe(GENERIC_ERROR_MESSAGE);
   });
 
+  it("always returns a string, even for names inherited from Object.prototype", () => {
+    for (const code of ["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf"]) {
+      for (const status of [401, 418, 500, undefined]) {
+        expect(typeof problemMessage(status, { code })).toBe("string");
+      }
+    }
+    for (const code of [42, null, { a: 1 }, ["unauthorized"], true]) {
+      expect(typeof problemMessage(400, { code })).toBe("string");
+    }
+    expect(problemMessage(401, JSON.parse('{"code":"__proto__"}'))).toBe("Clé d'administration refusée.");
+    expect(problemMessage(418, JSON.parse('{"code":"__proto__"}'))).toBe(GENERIC_ERROR_MESSAGE);
+    expect(problemMessage(400, JSON.parse('{"__proto__":{"code":"x"}}'))).toBe("Requête invalide.");
+  });
+
   it("has a distinct network message", () => {
     expect(thrownMessage()).toBe(NETWORK_ERROR_MESSAGE);
     expect(NETWORK_ERROR_MESSAGE).not.toBe(problemMessage(401));

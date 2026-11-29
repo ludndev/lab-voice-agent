@@ -1,25 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 
 export function LoginScreen() {
-  const { login, notice } = useAuth();
+  const { login, notice, focus } = useAuth();
   const [error, setError] = useState<string | undefined>();
   const [pending, setPending] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
+  useEffect(() => {
+    if (focus === "key") inputRef.current?.focus(); // after a logout
+  }, [focus]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return; // a second quick submit must not send a second request
+    submitting.current = true;
     const form = event.currentTarget;
     const value = new FormData(form).get("admin-key");
     setPending(true);
     setError(undefined);
-    const result = await login(typeof value === "string" ? value : "");
-    setPending(false);
-    if (!result.ok) {
-      setError(result.message);
-      form.reset(); // never keep a refused key in the field
-      form.querySelector("input")?.focus();
+    try {
+      const result = await login(typeof value === "string" ? value : "");
+      if (!result.ok) {
+        setError(result.message);
+        form.reset(); // never keep a refused key in the field
+        inputRef.current?.focus();
+      }
+    } finally {
+      submitting.current = false;
+      setPending(false);
     }
   }
 
@@ -36,6 +47,7 @@ export function LoginScreen() {
           </label>
           <input
             id="admin-key"
+            ref={inputRef}
             name="admin-key"
             type="password"
             autoComplete="off"
@@ -44,7 +56,7 @@ export function LoginScreen() {
             required
             aria-describedby="admin-key-error"
             aria-invalid={error ? true : undefined}
-            className="mt-1 block w-full rounded-md border border-border bg-background px-3 py-2"
+            className="mt-1 block w-full rounded-md border border-field bg-background px-3 py-2"
           />
         </div>
         <div id="admin-key-error" role="alert" className="min-h-6 text-sm text-danger">

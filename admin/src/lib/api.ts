@@ -10,7 +10,7 @@
 import createClient, { type Client, type Middleware } from "openapi-fetch";
 import type { paths } from "@/api/schema";
 import { loadConfig } from "@/lib/config";
-import { problemMessage, thrownMessage } from "@/lib/problem";
+import { INVALID_KEY_FORMAT_MESSAGE, problemMessage, thrownMessage } from "@/lib/problem";
 
 export type ApiClient = Client<paths>;
 
@@ -111,9 +111,16 @@ export function createApiClient(baseUrl: string): ApiClient {
   return client;
 }
 
+/** HTTP header values are ISO-8859-1: keep to printable ASCII so `Headers` never throws. */
+export function isValidKeyFormat(key: string): boolean {
+  return /^[\x20-\x7e]+$/.test(key);
+}
+
+const CHECK_TIMEOUT_MS = 8000;
+
 export type KeyCheck =
   | { ok: true }
-  | { ok: false; reason: "unauthorized" | "server" | "network"; message: string };
+  | { ok: false; reason: "unauthorized" | "server" | "network" | "invalid_format"; message: string };
 
 /**
  * Validates an admin key with `GET /v1/status` (typed client, Bearer). The key is passed to
@@ -124,9 +131,15 @@ export async function checkAdminKey(
   key: string,
   fetchImpl?: (request: Request) => Promise<Response>,
 ): Promise<KeyCheck> {
+  if (!isValidKeyFormat(key)) {
+    return { ok: false, reason: "invalid_format", message: INVALID_KEY_FORMAT_MESSAGE };
+  }
   const client = createClient<paths>({ baseUrl, headers: { Authorization: `Bearer ${key}` } });
   try {
-    const { response, error } = await client.GET("/v1/status", fetchImpl ? { fetch: fetchImpl } : {});
+    const { response, error } = await client.GET("/v1/status", {
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
     if (response.ok) return { ok: true };
     if (response.status === 401) {
       return { ok: false, reason: "unauthorized", message: problemMessage(401, error) };

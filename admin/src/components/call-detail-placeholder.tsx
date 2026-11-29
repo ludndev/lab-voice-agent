@@ -9,7 +9,7 @@ export function CallDetailPlaceholder() {
     <Placeholder title="Détail de l'appel" ticket="T-051">
       {id ? (
         <p className="mt-3">
-          Appel : <code>{id}</code>
+          Appel : <code className="break-all">{id}</code>
         </p>
       ) : (
         <p className="mt-3" role="alert">

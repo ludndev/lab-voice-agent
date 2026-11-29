@@ -26,15 +26,15 @@ export function parseProblem(body: unknown): Problem {
   return problem;
 }
 
-const BY_CODE: Record<string, string> = {
+const BY_CODE = new Map<string, string>(Object.entries({
   unauthorized: "Clé d'administration refusée.",
   validation_error: "Les données envoyées ne sont pas valides.",
   not_found: "Élément introuvable.",
   conflict: "Cette action entre en conflit avec l'état actuel.",
   rate_limited: "Trop de requêtes : réessayez dans un instant.",
-};
+}));
 
-const BY_STATUS: Record<number, string> = {
+const BY_STATUS = new Map<number, string>(Object.entries({
   400: "Requête invalide.",
   401: "Clé d'administration refusée.",
   403: "Accès refusé.",
@@ -42,7 +42,7 @@ const BY_STATUS: Record<number, string> = {
   409: "Cette action entre en conflit avec l'état actuel.",
   422: "Les données envoyées ne sont pas valides.",
   429: "Trop de requêtes : réessayez dans un instant.",
-};
+}).map(([status, text]) => [Number(status), text] as [number, string]));
 
 export const NETWORK_ERROR_MESSAGE =
   "Impossible de joindre l'API. Vérifiez la connexion et l'adresse configurée.";
@@ -52,11 +52,11 @@ export const GENERIC_ERROR_MESSAGE = "Une erreur est survenue.";
 /** French message for an HTTP error response (`status` and the parsed JSON body, if any). */
 export function problemMessage(status: number | undefined, body?: unknown): string {
   const { code } = parseProblem(body);
-  const known = code !== undefined ? BY_CODE[code] : undefined;
+  const known = code !== undefined ? BY_CODE.get(code) : undefined;
   let message: string;
   if (known) message = known;
   else if (status !== undefined && status >= 500) message = SERVER_ERROR_MESSAGE;
-  else if (status !== undefined && BY_STATUS[status]) message = BY_STATUS[status];
+  else if (status !== undefined && BY_STATUS.has(status)) message = BY_STATUS.get(status) ?? GENERIC_ERROR_MESSAGE;
   else message = GENERIC_ERROR_MESSAGE;
   if (!known && code !== undefined && CODE_PATTERN.test(code)) {
     message += ` (code : ${code})`;
@@ -68,3 +68,5 @@ export function problemMessage(status: number | undefined, body?: unknown): stri
 export function thrownMessage(): string {
   return NETWORK_ERROR_MESSAGE;
 }
+
+export const INVALID_KEY_FORMAT_MESSAGE = "La clé contient des caractères non pris en charge.";

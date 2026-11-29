@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { LoginScreen } from "@/components/login-screen";
 import { NAV_ITEMS, ariaCurrent } from "@/lib/nav";
@@ -24,7 +25,11 @@ export function AdminGate({ children }: Readonly<{ children: React.ReactNode }>)
 
 function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
-  const { logout } = useAuth();
+  const { logout, focus, warning } = useAuth();
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focus === "main") mainRef.current?.focus(); // after a login, not after a restore
+  }, [focus]);
   return (
     <div className="min-h-screen md:grid md:grid-cols-[14rem_1fr]">
       <a
@@ -39,7 +44,7 @@ function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
           <button
             type="button"
             onClick={logout}
-            className="rounded-md border border-border px-3 py-1 text-sm"
+            className="rounded-md border border-field px-3 py-1 text-sm"
           >
             Se déconnecter
           </button>
@@ -65,7 +70,12 @@ function Shell({ children }: Readonly<{ children: React.ReactNode }>) {
           </ul>
         </nav>
       </div>
-      <main id="contenu" tabIndex={-1} className="min-w-0 px-4 py-6 md:px-8">
+      <main id="contenu" ref={mainRef} tabIndex={-1} className="min-w-0 px-4 py-6 md:px-8">
+        {warning ? (
+          <p role="status" className="mb-4 rounded-md border border-field px-3 py-2 text-sm">
+            {warning}
+          </p>
+        ) : null}
         {children}
       </main>
     </div>
