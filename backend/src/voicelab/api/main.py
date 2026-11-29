@@ -1,8 +1,9 @@
 """FastAPI application factory.
 
 `app = create_app()` is deliberately not defined at import time: building the app reads the
-settings (and fails on an invalid configuration). Run it with `uvicorn --factory
-voicelab.api.main:create_app` or `voicelab-api` (`make dev-api`).
+settings (and fails on an invalid configuration). The only supported launch command is
+`voicelab-api` (`run()`, also `make dev-api`): a raw `uvicorn` command would use uvicorn's
+access log, which prints query strings (possible tokens).
 """
 
 from __future__ import annotations
@@ -131,6 +132,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def _int_env(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"{name} must be an integer port number") from None
+
+
 def run() -> None:
     """Console entry point (`voicelab-api`). `API_RELOAD=1` enables auto-reload (`make dev-api`)."""
     # log_config=None: our JSON logging replaces uvicorn's; access_log=False: the request
@@ -139,7 +148,7 @@ def run() -> None:
         "voicelab.api.main:create_app",
         factory=True,
         host=os.environ.get("API_HOST", "0.0.0.0"),  # noqa: S104 (container behind the proxy)
-        port=int(os.environ.get("API_PORT", "8000")),
+        port=_int_env("API_PORT", 8000),
         reload=os.environ.get("API_RELOAD") == "1",
         log_config=None,
         access_log=False,

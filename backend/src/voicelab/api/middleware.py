@@ -31,11 +31,12 @@ class RequestLogMiddleware:
             return
 
         request_id = uuid.uuid4().hex
-        # Clear at the start only: a stale context must not leak in, and the request's own
-        # context (one task per request under uvicorn) is discarded when it ends.
+        # Clear a stale context at the start; the request_id binding is reset in `finally`
+        # so callers that share one context across requests (ASGITransport) keep no stale id.
         structlog.contextvars.clear_contextvars()
-        structlog.contextvars.bind_contextvars(request_id=request_id)
+        tokens = structlog.contextvars.bind_contextvars(request_id=request_id)
         status = 500
+        failed = False
         response_started = False
         started = time.perf_counter()
 
@@ -50,16 +51,19 @@ class RequestLogMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         except asyncio.CancelledError:
-            status = 499  # client closed the request
+            if not response_started:
+                status = 499  # client closed the request
             raise
         except Exception as exc:
             # Handled here, inside CORS and with request_id still bound: Starlette's own
             # 500 handler runs outermost, after this context is gone (no request_id, no
             # X-Request-ID, no CORS headers). The traceback goes to the (redacted) logs only.
             log.error("unhandled_exception", exc_info=exc)
-            status = 500
+            failed = True
             if response_started:
+                # The client already got `status`: keep it in the access log, flag the error.
                 raise  # too late to send a problem: let the server close the connection
+            status = 500
             response = problem_response(
                 Request(scope), 500, ErrorCode.INTERNAL_ERROR, "Internal server error."
             )
@@ -71,5 +75,7 @@ class RequestLogMiddleware:
                 method=scope["method"],
                 path=scope["path"],
                 status=status,
+                error=failed,
                 duration_ms=round((time.perf_counter() - started) * 1000, 2),
             )
+            structlog.contextvars.reset_contextvars(**tokens)

@@ -20,7 +20,7 @@ from voicelab.api.auth import require_admin, v1_router
 from voicelab.api.deps import get_db_session
 from voicelab.api.errors import ApiError, ErrorCode
 from voicelab.api.health import get_livekit_probe, probe_livekit
-from voicelab.api.main import create_app, generate_operation_id
+from voicelab.api.main import create_app, generate_operation_id, run
 from voicelab.api.middleware import RequestLogMiddleware
 from voicelab.core.config import Settings
 from voicelab.core.logs import bind_call_id, configure_logging
@@ -133,20 +133,23 @@ async def test_missing_or_invalid_key_is_401(client: httpx.AsyncClient, headers:
     assert response.headers["www-authenticate"] == "Bearer"
 
 
-# Planned public routes (method, path template). Later tickets extend this set, with a reason.
+# Public routes under /v1 (method, path template). Later tickets extend this set, with a reason.
+# `POST /webhooks/livekit` (signature verified) is outside /v1, so it is not listed.
 PUBLIC_ROUTES = {
     ("POST", "/v1/calls/{call_id}/join"),  # one-time join key
-    ("POST", "/webhooks/livekit"),  # signature verified
 }
 
 
 async def test_all_v1_routes_require_admin(app: FastAPI) -> None:
+    # `iter_route_contexts` and `ctx.dependant` are FastAPI 0.165 routing APIs: revisit this
+    # test on a FastAPI upgrade.
     checked = 0
     for ctx in iter_route_contexts(app.routes):
         path = ctx.path or ""
         if not path.startswith("/v1"):
             continue
-        for method in ctx.methods or set():
+        # WebSocket routes and mounts have no methods and no `dependant`: they fail below.
+        for method in ctx.methods or {"WEBSOCKET/MOUNT"}:
             if (method, path) in PUBLIC_ROUTES:
                 continue
             dependant = getattr(ctx, "dependant", None)
@@ -154,6 +157,37 @@ async def test_all_v1_routes_require_admin(app: FastAPI) -> None:
             assert require_admin in {d.call for d in dependant.dependencies}, f"{method} {path}"
             checked += 1
     assert checked
+
+
+async def test_health_answers_head(client: httpx.AsyncClient, livekit_up: None) -> None:
+    assert (await client.head("/healthz")).status_code == 200
+    assert (await client.head("/readyz")).status_code == 200
+
+
+async def test_request_id_is_reset_after_each_request(client: httpx.AsyncClient) -> None:
+    await client.get("/healthz")
+    assert "request_id" not in structlog.contextvars.get_contextvars()
+
+
+async def test_error_after_response_started_keeps_sent_status(log_stream: io.StringIO) -> None:
+    async def app_(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        raise RuntimeError("stream broke")
+
+    configure_logging("test", stream=log_stream)
+    scope = {"type": "http", "method": "GET", "path": "/s", "headers": [], "query_string": b""}
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def send(_message: Any) -> None:
+        return None
+
+    with pytest.raises(RuntimeError):
+        await RequestLogMiddleware(app_)(scope, receive, send)  # type: ignore[arg-type]
+    entry = next(e for e in log_lines(log_stream) if e["event"] == "http_request")
+    assert entry["status"] == 200
+    assert entry["error"] is True
 
 
 async def test_operation_ids_are_unique(tmp_path: Path) -> None:
@@ -428,6 +462,7 @@ async def test_request_log_has_no_secret_or_query(
     assert "LEAK-ME" not in output
     assert KEY not in output
     entries = [e for e in log_lines(log_stream) if e["event"] == "http_request"]
+    assert entries[0]["error"] is False
     assert entries[0]["method"] == "GET"
     assert entries[0]["path"] == "/v1/_ping"
     assert entries[0]["status"] == 401
@@ -531,3 +566,9 @@ def test_create_app_twice_is_safe(tmp_path: Path) -> None:
     handlers = [h for h in logging.getLogger().handlers if getattr(h, "_voicelab_json_handler", 0)]
     assert len(handlers) == 1
     assert first.state.settings is second.state.settings
+
+
+def test_invalid_api_port_is_a_clear_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("API_PORT", "eighty")
+    with pytest.raises(SystemExit, match="API_PORT"):
+        run()

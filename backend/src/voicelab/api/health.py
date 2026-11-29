@@ -58,6 +58,7 @@ def get_livekit_probe() -> LiveKitProbe:
     return probe_livekit
 
 
+@router.head("/healthz", include_in_schema=False, response_model=None)
 @router.get(
     "/healthz",
     operation_id="getHealth",
@@ -69,6 +70,7 @@ async def healthz() -> HealthResponse:
     return HealthResponse(status="ok")
 
 
+@router.head("/readyz", include_in_schema=False, response_model=None)
 @router.get(
     "/readyz",
     operation_id="getReadiness",
