@@ -63,6 +63,7 @@ def get_livekit_probe() -> LiveKitProbe:
     "/healthz",
     operation_id="getHealth",
     summary="Liveness probe",
+    openapi_extra={"security": []},  # public: clients must not send the Bearer key
     response_model=HealthResponse,
 )
 async def healthz() -> HealthResponse:
@@ -75,6 +76,7 @@ async def healthz() -> HealthResponse:
     "/readyz",
     operation_id="getReadiness",
     summary="Readiness probe",
+    openapi_extra={"security": []},  # public: clients must not send the Bearer key
     response_model=ReadyResponse,
     responses={503: {"model": ReadyResponse, "description": "A dependency is unreachable."}},
 )

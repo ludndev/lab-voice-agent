@@ -72,7 +72,7 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 
 ## Fichiers générés
 
-`openapi.json`, `admin/src/api/schema.d.ts` et `backend/uv.lock` ne se fusionnent jamais à la main : après un rebase on les régénère (`make regen`, ajouté avec le client TypeScript).
+`openapi.json`, `admin/src/api/schema.d.ts` et `backend/uv.lock` ne se fusionnent jamais à la main : après un rebase on les régénère (`make regen` ; le client TypeScript s'y ajoutera avec T-035).
 
 ## Processus et canaux
 
