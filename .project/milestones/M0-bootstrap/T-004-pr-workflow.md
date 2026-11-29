@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-001, T-002
 - **Branch:** `feat/t-004-pr-workflow`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 .github/pull_request_template.md, docs/contributing.md (branching, conventional commits, review loop, merge rules), docs/review-checklist.md (what the adversarial reviewer must attack). User-facing docs are in French, code and commits in English.

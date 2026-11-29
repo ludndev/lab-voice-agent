@@ -6,7 +6,7 @@ Le workflow `.github/workflows/ci.yml` s'exécute sur chaque pull request et sur
 | --- | --- |
 | `changes` | Détecte les dossiers modifiés (`dorny/paths-filter`). |
 | `hygiene` | `pre-commit` sur tous les fichiers : hygiène, ruff, gitleaks, pyright. |
-| `backend` | `make lint typecheck test openapi-check`. |
+| `backend` | `make lint-backend typecheck test openapi-check`. |
 | `admin` | `pnpm lint`, `typecheck`, `gen:api` sans diff, `build` (ignoré tant que `admin/` n'existe pas). |
 | `docker` | `docker compose config` puis `build` (ignoré tant que `deploy/docker-compose.yml` n'existe pas). |
 | `ci-ok` | Job agrégateur, toujours exécuté : échoue si un job a échoué ou été annulé. |
@@ -22,6 +22,8 @@ Dans GitHub : Settings, Branches, Add branch protection rule pour `main`.
 - Require linear history, Do not allow force pushes.
 - Cocher aussi « Do not allow bypassing the above settings » : sans cela un administrateur peut merger sans `ci-ok` vert.
 - `ci-ok` n'apparaît dans la liste des checks qu'après avoir tourné au moins une fois (après le premier merge de ce workflow).
+
+Un secret qui a fui dans l'historique git fait échouer toutes les PR suivantes tant qu'il n'a pas été révoqué (rotation) et ajouté à `.gitleaksignore`.
 
 La relecture adversariale reste obligatoire : son verdict APPROVE est posté en commentaire de la PR avant chaque merge.
 
