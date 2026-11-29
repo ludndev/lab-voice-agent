@@ -13,9 +13,11 @@ help: ## Show this help
 	/^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) }' $(MAKEFILE_LIST)
 
 ##@ Setup
-.PHONY: install env hooks
-install: ## Install backend (uv) and admin (pnpm) dependencies
+.PHONY: install install-backend env hooks
+install-backend: ## Install backend dependencies only (uv)
 	uv --directory backend sync --frozen
+
+install: install-backend ## Install backend (uv) and admin (pnpm) dependencies
 	@if [ -f admin/package.json ]; then cd admin && pnpm install --frozen-lockfile; else echo "skip admin install (admin/ not present yet)"; fi
 
 env: ## Create .env from .env.example (never overwrites)
@@ -39,12 +41,14 @@ dev-admin: ## Run the admin UI with next dev (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm dev; else echo "skip (admin/ not present yet)"; fi
 
 ##@ Quality
-.PHONY: test lint format typecheck check pre-commit
+.PHONY: test lint lint-backend format typecheck check pre-commit
 test: ## Run backend tests
 	$(UV) pytest -q
 
-lint: ## Lint backend (ruff) and admin (eslint, tsc)
+lint-backend: ## Lint backend only (ruff)
 	$(UV) ruff check . && $(UV) ruff format --check .
+
+lint: lint-backend ## Lint backend (ruff) and admin (eslint, tsc)
 	@if [ -f admin/package.json ]; then cd admin && pnpm lint && pnpm typecheck; else echo "skip admin lint (admin/ not present yet)"; fi
 
 format: ## Auto-format backend code

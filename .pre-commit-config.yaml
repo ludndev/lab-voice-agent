@@ -18,6 +18,12 @@ repos:
     rev: v8.30.0
     hooks:
       - id: gitleaks
+      # Full-history scan for CI: the default hook only scans staged changes, which is empty with --all-files.
+      - id: gitleaks
+        alias: gitleaks-full
+        name: Detect hardcoded secrets (full history)
+        entry: gitleaks git --redact -v
+        stages: [manual]
   - repo: local
     hooks:
       - id: pyright

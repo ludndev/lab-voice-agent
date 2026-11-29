@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   UV_FROZEN: "1"
@@ -20,6 +20,9 @@ jobs:
   # the aggregate job `ci-ok` always reports (the only required check).
   changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       admin: ${{ steps.filter.outputs.admin }}
@@ -63,6 +66,8 @@ jobs:
           path: ~/.cache/pre-commit
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
       - run: uv --directory backend run pre-commit run --all-files --config ../.pre-commit-config.yaml --show-diff-on-failure
+      - name: gitleaks full-history scan
+        run: uv --directory backend run pre-commit run gitleaks-full --hook-stage manual --all-files --config ../.pre-commit-config.yaml
 
   backend:
     name: backend (lint, types, tests, openapi)
@@ -75,8 +80,8 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
-      - run: make install
-      - run: make lint typecheck test openapi-check
+      - run: make install-backend
+      - run: make lint-backend typecheck test openapi-check
 
   admin:
     name: admin (lint, types, build, client)
