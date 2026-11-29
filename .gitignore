@@ -12,7 +12,8 @@ __pycache__/
 *.db-wal
 *.db-shm
 .coverage
-data/
+/data/
+backend/data/
 node_modules/
 admin/out/
 admin/.next/

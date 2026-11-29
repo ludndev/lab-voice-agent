@@ -30,10 +30,10 @@ dev: ## Run API + agent (auto-reload) + admin (next dev) together
 	$(MAKE) -j3 dev-api dev-agent dev-admin
 
 dev-api: ## Run the API with auto-reload (after T-021)
-	$(UV) uvicorn voicelab.api.main:app --reload --host 0.0.0.0 --port 8000
+	@if [ -f backend/src/voicelab/api/main.py ]; then $(UV) uvicorn voicelab.api.main:app --reload --host 0.0.0.0 --port 8000; else echo "skip (api not present yet)"; fi
 
 dev-agent: ## Run the LiveKit agent worker in dev mode (after T-033)
-	$(UV) python -m voicelab.agent.worker dev
+	@if [ -f backend/src/voicelab/agent/worker.py ]; then $(UV) python -m voicelab.agent.worker dev; else echo "skip (agent not present yet)"; fi
 
 dev-admin: ## Run the admin UI with next dev (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm dev; else echo "skip (admin/ not present yet)"; fi
@@ -77,28 +77,28 @@ build-admin: ## Build the static admin export (admin/out) (after T-035)
 ##@ Docker
 .PHONY: build up down logs ps up-local down-local pull-models
 build: ## Build Docker images (after T-037)
-	$(COMPOSE) build
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) build; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 up: ## Start api + agent + livekit (cloud profile)
-	$(COMPOSE) up -d
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) up -d; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 down: ## Stop all services
-	$(COMPOSE) down
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) down; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 logs: ## Tail logs of all services
-	$(COMPOSE) logs -f --tail=100
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) logs -f --tail=100; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 ps: ## Show service status
-	$(COMPOSE) ps
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) ps; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 up-local: ## Start with lightweight local models (Ollama, STT, TTS)
-	$(COMPOSE_LOCAL) up -d
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) up -d; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 down-local: ## Stop everything including local models
-	$(COMPOSE_LOCAL) down
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) down; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 pull-models: ## Pull the lightweight local LLM into Ollama
-	$(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}
+	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 ##@ Tools
 .PHONY: bench slack-spike clean
@@ -110,3 +110,4 @@ slack-spike: ## Phase 0: run the Slack Calls API spike script (after T-010)
 
 clean: ## Remove caches and build output
 	rm -rf admin/out admin/.next backend/.pytest_cache backend/.ruff_cache .ruff_cache
+	find backend -name __pycache__ -type d -prune -exec rm -rf {} +
