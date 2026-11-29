@@ -14,7 +14,7 @@ Ce document décrit `voicelab.api` (`main`, `registry`, `auth`, `errors`, `healt
 
 `voicelab/api/registry.py` contient `ROUTERS`, que `create_app` parcourt dans l'ordre. Un ticket ajoute une ligne et ne touche pas à `main.py`. Les routes `/v1/*` se déclarent avec `voicelab.api.auth.v1_router(tags=[...])` : le préfixe `/v1`, la dépendance `require_admin` et les réponses `401`/`422` en problem+json sont appliqués d'office. Les exceptions publiques (`POST /v1/calls/{id}/join`, `POST /webhooks/livekit`) utilisent un `APIRouter` ordinaire, explicitement, dans leur ticket. Un test vérifie que toute opération `/v1` de l'OpenAPI déclare le schéma de sécurité.
 
-Le montage `StaticFiles` de l'admin n'est pas un routeur : T-035 remplit `mount_static(app)` dans `main.py`, appelée après tous les routeurs (le montage `/` capture tous les chemins, il doit rester le dernier).
+Le montage `StaticFiles` de l'admin n'est pas un routeur : `voicelab.api.static.mount_static(app, settings)` (T-035, voir [admin-scaffold.md](admin-scaffold.md)) est appelée par `create_app` après tous les routeurs (le montage `/` capture tous les chemins, il doit rester le dernier).
 
 ## Authentification
 
