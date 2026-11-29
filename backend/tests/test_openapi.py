@@ -110,9 +110,11 @@ def test_v1_operations_declare_bearer_and_problem_responses(schema: dict[str, An
             assert content["application/problem+json"]["schema"]["$ref"].endswith("/ProblemDetail")
 
 
-def test_public_operations_have_no_security(schema: dict[str, Any]) -> None:
-    public = {p for _, p, o in operations(schema) if not o.get("security")}
+def test_public_operations_declare_empty_security(schema: dict[str, Any]) -> None:
+    # Explicit `security: []` (not a missing key) so clients never send the Bearer key there.
+    public = {p for _, p, o in operations(schema) if o.get("security") == []}
     assert public == {"/healthz", "/readyz"}
+    assert all("security" in o for _, _, o in operations(schema))
 
 
 def test_scalar_and_openapi_routes_are_not_documented(schema: dict[str, Any]) -> None:
@@ -219,6 +221,15 @@ async def test_scalar_page_is_public_and_pinned(client: httpx.AsyncClient) -> No
     assert re.search(r"@scalar/api-reference@\d+\.\d+\.\d+/", SCALAR_JS_URL)
     assert '"preferredSecurityScheme": "AdminBearer"' in html
     assert "fastapi.tiangolo.com" not in html
+    assert '"withDefaultFonts": false' in html
+    assert '"showDeveloperTools": "never"' in html
+    assert '"agent": {"disabled": true}' in html
+    assert '"telemetry": false' in html
+    # The only external host the page names is the pinned script CDN.
+    assert set(re.findall(r"https?://([^/\"'\s<>]+)", html)) <= {
+        "cdn.jsdelivr.net",
+        "www.w3.org",
+    }
 
 
 @pytest.mark.parametrize("path", ["/docs", "/redoc", "/docs/oauth2-redirect"])

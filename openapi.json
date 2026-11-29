@@ -983,6 +983,7 @@
             "description": "Successful Response"
           }
         },
+        "security": [],
         "summary": "Liveness probe",
         "tags": [
           "health"
@@ -1015,6 +1016,7 @@
             "description": "A dependency is unreachable."
           }
         },
+        "security": [],
         "summary": "Readiness probe",
         "tags": [
           "health"

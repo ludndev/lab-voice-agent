@@ -33,7 +33,12 @@ La bibliothèque `scalar-fastapi` charge par défaut `https://cdn.jsdelivr.net/n
 - version exacte `1.78.1` (publiée le 2026-11-12, plus de deux semaines avant le choix) ;
 - fichier `dist/browser/standalone.js`, identique octet pour octet à celui du paquet npm ;
 - attribut `integrity="sha384-..."` et `crossorigin="anonymous"` (SRI) ajoutés par `voicelab/api/docs.py` ; la bibliothèque ne sait pas les produire, le code remplace donc la balise `<script>` et échoue bruyamment si le balisage de la bibliothèque change ;
-- favicon en `data:` (le défaut chargerait une image d'un hôte tiers) et télémétrie Scalar désactivée.
+- favicon en `data:` (le défaut chargerait une image d'un hôte tiers) et télémétrie Scalar désactivée ;
+- polices Scalar désactivées (`with_default_fonts=False`, polices système à la place : les polices de `fonts.scalar.com` seraient chargées sans SRI), agent IA Scalar désactivé (`agent` avec `disabled`) et barre « Developer Tools » masquée (`show_developer_tools="never"`) : sur `localhost` ils contactent par défaut les serveurs de Scalar.
+
+### Ce que la page charge
+
+Mesuré dans Chromium headless : `GET /scalar`, `GET /openapi.json` (même origine) et le script épinglé sur `cdn.jsdelivr.net`. Aucune autre requête : ni polices, ni image, ni télémétrie, ni proxy Scalar, ni envoi du schéma à un tiers. Les tests vérifient les options de configuration et que les seuls hôtes cités dans la page sont jsDelivr (script) et `www.w3.org` (espace de noms du favicon inline).
 
 Mettre à jour : choisir une version publiée depuis plus de deux semaines, télécharger `standalone.js`, comparer avec le paquet npm, recalculer `openssl dgst -sha384 -binary standalone.js | openssl base64 -A`, puis modifier `SCALAR_VERSION` et `SCALAR_SRI` ensemble.
 
@@ -53,6 +58,12 @@ Le script construit l'application avec des réglages fixés dans le code (aucun 
 
 `make check` et le job `backend` de la CI exécutent `make openapi-check`. Les tests (`backend/tests/test_openapi.py`) vérifient en plus que le schéma servi par l'application est identique au fichier versionné.
 
+### Ordre d'enregistrement (montage `StaticFiles`)
+
+Le montage `StaticFiles` de l'admin (T-035, `main.mount_static`) attrape tous les chemins : il doit être enregistré **après** les routeurs, sinon il masque `/scalar` et `/openapi.json`. `create_app` le fait déjà dans cet ordre ; ne jamais le déplacer avant la boucle `include_router`.
+
+Les routes publiques (`/healthz`, `/readyz`) déclarent `security: []` dans le schéma : Scalar et les clients générés n'y envoient pas la clé Bearer.
+
 ### Fichier à conflits
 
 `openapi.json` ne se fusionne jamais à la main : après un rebase ou un conflit, le régénérer avec `make regen` et committer le résultat (règle 7 de `.project/README.md`). Une PR qui ajoute ou change une route doit inclure `openapi.json` régénéré.
@@ -62,6 +73,7 @@ Le script construit l'application avec des réglages fixés dans le code (aucun 
 - le document est un OpenAPI 3.1 valide (`openapi-spec-validator`, dépendance de développement) ;
 - chaque `operationId` est unique et en camelCase ;
 - chaque opération a un `summary` et un tag ;
+- exactement les opérations publiques (`/healthz`, `/readyz`) ont `security: []` ;
 - chaque opération `/v1` déclare `AdminBearer` et les réponses `401` et `422` en `application/problem+json` ;
 - `/scalar` répond `200` en HTML, référence `/openapi.json` et le script épinglé avec son hachage ; `/docs` et `/redoc` répondent `404` ;
 - deux exports consécutifs sont identiques octet pour octet ; l'export réussit sans environnement, sans réseau et sans base ; `--check` échoue sur un fichier modifié.

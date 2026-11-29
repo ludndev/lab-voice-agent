@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
-from scalar_fastapi import get_scalar_api_reference
+from scalar_fastapi import AgentScalarConfig, get_scalar_api_reference
 
 from voicelab.api.auth import bearer_scheme
 
@@ -34,6 +34,11 @@ async def scalar(request: Request) -> HTMLResponse:
         # Preselect the Bearer scheme declared by `bearer_scheme` in the OpenAPI document.
         authentication={"preferredSecurityScheme": bearer_scheme.scheme_name},
         telemetry=False,
+        # No third-party traffic: no Scalar fonts (system fonts instead), no AI agent, no
+        # developer tools bar (both talk to Scalar servers on localhost by default).
+        with_default_fonts=False,
+        agent=AgentScalarConfig(disabled=True),
+        show_developer_tools="never",
     )
     html = bytes(page.body).decode()
     tag = f'<script src="{SCALAR_JS_URL}"></script>'
