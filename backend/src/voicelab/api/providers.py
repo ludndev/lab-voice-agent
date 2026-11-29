@@ -6,19 +6,25 @@ whether one is present. Values are read from the database on every request.
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import Body
+import httpx
+from fastapi import Body, Depends
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.orm.attributes import flag_modified
 
 from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
+from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
 from voicelab.core.config import Settings
 from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset, utcnow
+from voicelab.core.providers.probe import ProbeBusy, probe_provider
 from voicelab.core.providers.resolve import resolve_provider
+from voicelab.core.providers.results import ProviderTestResult, parse_last_test
 
 router = v1_router(tags=["providers"])
 
@@ -62,38 +68,6 @@ def _blank_to_none(value: str | None, name: str, max_len: int) -> str | None:
     if any(ord(c) < 32 for c in value):
         raise ValueError(f"{name} must not contain control characters")
     return value
-
-
-class ProviderTestResult(BaseModel):
-    """Outcome of the last real test of a provider (written by T-024)."""
-
-    model_config = ConfigDict(
-        json_schema_extra={
-            "examples": [
-                {"ok": True, "latency_ms": 420, "at": "2026-01-01T10:00:00Z", "error": None}
-            ]
-        }
-    )
-
-    ok: bool
-    latency_ms: int | None = None
-    at: datetime | None = None
-    error: str | None = Field(default=None, description="Short error code, never a message.")
-
-
-def parse_last_test(raw: dict[str, Any] | None) -> ProviderTestResult | None:
-    """Keep only the typed fields of the stored dict; anything unexpected reads as None."""
-    if not raw:
-        return None
-    try:
-        return ProviderTestResult(
-            ok=raw["ok"],
-            latency_ms=raw.get("latency_ms"),
-            at=raw.get("at"),
-            error=raw.get("error"),
-        )
-    except (KeyError, ValueError):
-        return None
 
 
 class ProviderIn(BaseModel):
@@ -297,3 +271,61 @@ async def update_provider(
     await session.commit()
     await session.refresh(row)
     return provider_view(kind, row, settings)
+
+
+async def get_probe_client() -> AsyncIterator[httpx.AsyncClient]:
+    """HTTP client of the provider probes. Never follows redirects (the key must stay on the
+    configured host). Overridden in tests with a mock transport."""
+    async with httpx.AsyncClient(follow_redirects=False) as client:
+        yield client
+
+
+ProbeClient = Annotated[httpx.AsyncClient, Depends(get_probe_client)]
+
+
+@router.post(
+    "/providers/{kind}/test",
+    operation_id="testProvider",
+    summary="Test one provider for real",
+    response_model=ProviderTestResult,
+    responses={
+        409: {
+            "model": ProblemDetail,
+            "description": "A test of this provider is already running (`code`: `conflict`).",
+        }
+    },
+)
+async def run_provider_test(
+    kind: ProviderKind, session: DbSession, settings: AppSettings, client: ProbeClient
+) -> ProviderTestResult:
+    """Sends a real request to the configured provider: a tiny chat completion (`llm`), the
+    transcription of a generated 0.5 s tone (`stt`) or the synthesis of a short French phrase
+    (`tts`). The key is read from the environment (`LLM_API_KEY`, `STT_API_KEY`, `TTS_API_KEY`);
+    when it is absent the call is still made without `Authorization` (local servers need none)
+    and the result says so in `detail`.
+
+    A provider failure is **not** an HTTP error: the answer is `200` with `ok: false` and a
+    sanitised `error` (status code and short reason). The result is stored in `last_test`.
+    A concurrent test of the same kind gets `409`.
+    """
+    row = await session.get(ProviderConfig, kind.value)
+    resolved = resolve_provider(kind, row, settings)
+    await session.rollback()  # end the read transaction: no connection held during the probe
+    key = getattr(settings, f"{kind.value}_api_key").get_secret_value().strip() or None
+    try:
+        result = await probe_provider(kind, resolved, key, client=client)
+    except ProbeBusy:
+        raise ApiError(
+            409, ErrorCode.CONFLICT, f"A test of the {kind.value} provider is already running."
+        ) from None
+    row = await session.get(ProviderConfig, kind.value)
+    if row is None:
+        # Same default as the read view for a provider that was never configured.
+        row = ProviderConfig(kind=kind.value, preset=ProviderPreset.CLOUD_START.value)
+        session.add(row)
+    row.last_test = result.model_dump(mode="json")
+    if row.updated_at is not None:
+        # `updated_at` tracks configuration changes only: keep it despite the column's onupdate.
+        flag_modified(row, "updated_at")
+    await session.commit()
+    return result
