@@ -71,12 +71,14 @@ pre-commit: ## Run all pre-commit hooks on all files
 	$(UV) pre-commit run --all-files --config ../.pre-commit-config.yaml
 
 ##@ API contract
-.PHONY: openapi openapi-check gen-api
+.PHONY: openapi openapi-check gen-api regen
 openapi: ## Export openapi.json at repo root
 	@if [ -f scripts/export_openapi.py ]; then $(UV) python ../scripts/export_openapi.py; else echo "skip (scripts/export_openapi.py not present yet)"; fi
 
 openapi-check: ## Fail if openapi.json is stale
 	@if [ -f scripts/export_openapi.py ]; then $(UV) python ../scripts/export_openapi.py --check; else echo "skip (scripts/export_openapi.py not present yet)"; fi
+
+regen: openapi ## Regenerate all generated contract files (after a rebase; T-035 adds gen-api)
 
 gen-api: ## Regenerate the TypeScript API client from openapi.json (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm gen:api; else echo "skip (admin/ not present yet)"; fi

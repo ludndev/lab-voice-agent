@@ -307,7 +307,7 @@ async def test_openapi_security_and_problem_schema(client: httpx.AsyncClient) ->
     for path in ("/healthz", "/readyz"):
         get = schema["paths"][path]["get"]
         assert get["operationId"] and get["summary"] and get["tags"] == ["health"]
-        assert "security" not in get
+        assert get["security"] == []  # public: explicit, so clients send no Bearer key
 
 
 def test_operation_id_is_camel_case() -> None:
