@@ -1,0 +1,35 @@
+# LiveKit server configuration (dev). Reference: https://github.com/livekit/livekit/blob/master/config-sample.yaml
+#
+# API key and secret are NOT set here: the compose file passes them to the
+# server through the LIVEKIT_KEYS environment variable, built from
+# LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env.
+
+port: 7880
+log_level: info
+
+rtc:
+  # TCP fallback used when UDP is blocked (VPN, corporate firewall).
+  tcp_port: 7881
+  # Single UDP port for all media (instead of the 50000-60000 range): simpler to
+  # publish with Docker and to open in a firewall. Makes port_range_* unused.
+  udp_port: 7882
+  # false for local dev: the advertised address is set with NODE_IP (compose).
+  # Set to true on a cloud host whose public IP is not bound to the machine.
+  use_external_ip: false
+
+# TURN over TLS (needed on some mobile and corporate networks). Disabled in dev:
+# it needs its own domain and certificate, see docs/runbook.md.
+# turn:
+#   enabled: true
+#   domain: turn.example.com
+#   tls_port: 443          # 443 when there is no load balancer in front
+#   cert_file: /certs/turn.crt
+#   key_file: /certs/turn.key
+#   udp_port: 3478
+
+# Webhooks (room/participant events) are wired in T-037: the api service will
+# receive them and verify the signature with the key below.
+# webhook:
+#   api_key: <LIVEKIT_API_KEY>
+#   urls:
+#     - http://api:8000/webhooks/livekit

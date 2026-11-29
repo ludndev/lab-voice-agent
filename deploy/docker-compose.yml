@@ -1,0 +1,27 @@
+# Compose file for the lab-voice-agent stack. For now: the LiveKit server only
+# (T-005). The api and agent services are added in T-037.
+# Usage: make livekit-dev   (variables come from .env)
+
+services:
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit.yaml"]
+    restart: unless-stopped
+    environment:
+      # "key: secret" format expected by livekit-server; never hard-coded.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}"
+      # Address advertised to WebRTC clients. 127.0.0.1 works for a browser on
+      # the same machine; set the host's LAN/public IP otherwise.
+      NODE_IP: "${LIVEKIT_NODE_IP:-127.0.0.1}"
+    volumes:
+      - ./livekit.yaml:/etc/livekit.yaml:ro
+    ports:
+      - "7880:7880"          # signalling (HTTP/WebSocket)
+      - "7881:7881"          # RTC over TCP (fallback)
+      - "7882:7882/udp"      # RTC over UDP (single mux port)
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
