@@ -110,12 +110,15 @@ pull-models: ## Pull the lightweight local LLM into Ollama
 	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 ##@ Tools
-.PHONY: bench slack-spike clean
+.PHONY: bench slack-spike join-test clean
 bench: ## Benchmark LLM/STT/TTS latency (cloud vs local) (after T-062)
 	@if [ -f scripts/bench_latency.py ]; then $(UV) python ../scripts/bench_latency.py; else echo "skip (scripts/bench_latency.py not present yet)"; fi
 
 slack-spike: ## Phase 0: run the Slack Calls API spike script (after T-010)
 	@if [ -f scripts/slack_spike.py ]; then $(UV) python ../scripts/slack_spike.py; else echo "skip (scripts/slack_spike.py not present yet)"; fi
+
+join-test: ## Phase 0: serve the throwaway join test page on http://localhost:8080 (T-011)
+	$(UV) python ../scripts/serve_join_test.py
 
 clean: ## Remove caches and build output
 	rm -rf admin/out admin/.next backend/.pytest_cache backend/.ruff_cache .ruff_cache

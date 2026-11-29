@@ -52,6 +52,28 @@ Dans Slack : tape `/callme point rapide` dans un canal public, un canal privé e
 
 Un seul process à la fois : une deuxième instance ouvrirait une deuxième connexion Socket Mode et Slack répartirait les événements entre les deux.
 
+## 3 bis. Page de test `/join` (T-011, jetable)
+
+Page statique `scripts/join_test/index.html` (la vraie page est T-038) : elle charge `livekit-client` 2.23.0 depuis jsDelivr (version épinglée, avec SRI), demande le micro, affiche un vumètre, des boutons Couper le micro / Raccrocher et l'état de la connexion en français. Elle n'utilise ni suivi ni stockage local. L'URL et le jeton sont préremplis au chargement mais ne sont utilisés qu'au clic sur **Rejoindre** (les paramètres `id` et `k` de la `join_url` du spike sont acceptés et ignorés ; les champs peuvent aussi être collés à la main).
+
+```
+make join-test        # sert la page sur http://localhost:8080/ (et /join/) ; localhost est un contexte sécurisé
+set -a; . ./.env; set +a
+uv --directory backend run python ../scripts/dev_token.py spike-room alice
+```
+
+`dev_token.py` crée un jeton de 10 minutes (`--ttl` en secondes) limité à la salle donnée, à partir de `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`, sans jamais afficher le secret. Si `LIVEKIT_PUBLIC_URL` est défini, il affiche aussi l'adresse de la page à ouvrir (`PAGE_BASE_URL`, par défaut `http://localhost:8080`) avec `url` et `token` dans le fragment (`/#url=...&token=...`) : le fragment n'est pas envoyé au serveur web (pas de jeton dans son journal) ; la page le lit puis l'efface de la barre d'adresse. Le jeton reste visible dans le champ de la page et dans ce que tu copies.
+
+**Important : la `join_url` du spike (`/join/?id=...&k=spike`), ouverte depuis la carte Slack, affiche la page avec les champs VIDES** (`id` et `k` sont ignorés). Pour le test sur téléphone (T-012), ouvre l'adresse affichée par `dev_token.py` avec `PAGE_BASE_URL=https://<tunnel-page>` et `LIVEKIT_PUBLIC_URL=wss://<tunnel-livekit>` définis, ou colle l'URL et le jeton à la main.
+
+Test depuis un téléphone : mets un tunnel HTTPS devant le port 8080 (par exemple `cloudflared tunnel --url http://localhost:8080`) et un second pour 7880 (`wss://` pour `LIVEKIT_PUBLIC_URL`), puis `PUBLIC_BASE_URL=https://<tunnel-page>` pour que `join_url` pointe sur `/join/`. Voir `docs/runbook.md` (HTTPS, ports).
+
+À vérifier :
+- l'avertissement rouge « Contexte non sécurisé » n'apparaît pas (HTTPS ou localhost) ;
+- le navigateur demande l'accès au microphone après le clic sur Rejoindre, pas au chargement ;
+- le vumètre bouge quand tu parles, s'arrête après « Couper le micro » ;
+- l'état passe à « Connecté » ; si le média échoue alors que la signalisation passe, c'est que le tunnel ne transporte que la signalisation : les ports média (UDP 7882, TCP 7881 vers `LIVEKIT_NODE_IP`) doivent être joignables directement.
+
 ## 4. Les 6 questions
 
 Pour chacune : ce qu'il faut observer, ce que le script enregistre dans `docs/spike-results.json` (clé `questions.<clé>`), et où écrire la réponse. Réponse = OUI / NON / PARTIEL + commentaire. **Q3 et Q5 se testent avec un invité différent du créateur** (compte B, voir section 3).
@@ -102,3 +124,4 @@ Décision : Q1 **et** Q2 = OUI => on continue. Q1 ou Q2 = NON => stop et rapport
 - Manifest : <https://docs.slack.dev/reference/app-manifest> et <https://docs.slack.dev/app-manifests/configuring-apps-with-app-manifests>
 - Bolt Python, Socket Mode asynchrone : <https://docs.slack.dev/tools/bolt-python/concepts/socket-mode>
 - Bloc `call` : la page de référence dédiée du Block Kit n'a pas pu être récupérée (404) ; le format `{"type": "call", "call_id": "..."}` vient du guide ci-dessus et du modèle `CallBlock` du SDK Python (<https://docs.slack.dev/tools/python-slack-sdk/reference/models/blocks/blocks.html>).
+- LiveKit JS client SDK : <https://docs.livekit.io/reference/client-sdk-js/> ; jetons d'accès : <https://docs.livekit.io/home/get-started/authentication/>

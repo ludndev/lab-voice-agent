@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-005, T-010
 - **Branch:** `feat/t-011-join-page-throwaway`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Plain static HTML in scripts/ using livekit-client (not Next.js; the real page is T-038), dev token script, served through the T-005 tunnel/Traefik on public HTTPS (Slack clients and mobile must reach it); slack_spike.py sets join_url to that public address.
