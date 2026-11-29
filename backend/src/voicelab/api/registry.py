@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from voicelab.api import agent, app_settings, health, providers, status
+from voicelab.api import agent, app_settings, docs, health, providers, status
 
 ROUTERS: list[APIRouter] = [
     health.router,
@@ -21,4 +21,5 @@ ROUTERS: list[APIRouter] = [
     agent.router,
     providers.router,
     app_settings.router,
+    docs.router,
 ]
