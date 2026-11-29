@@ -1,6 +1,7 @@
 """T-024: provider probes against mocked HTTP endpoints (httpx.MockTransport, no network)."""
 
 import asyncio
+import gzip
 import io
 import json
 import wave
@@ -405,3 +406,64 @@ def test_stored_shape_round_trips() -> None:
     stored = result.model_dump(mode="json")
     assert set(stored) == {"ok", "latency_ms", "first_byte_ms", "at", "error", "detail"}
     assert parse_last_test(stored) == result
+
+
+# --- memory bounds and encodings -----------------------------------------------------------
+
+
+async def test_llm_stream_without_newline_is_bounded() -> None:
+    produced = 0
+    chunk = b"d" * 65536
+
+    class NoNewline(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            nonlocal produced
+            yield b"data: "
+            for _ in range(100_000):  # would be 6 GiB if consumed
+                produced += 1
+                yield chunk
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=NoNewline()
+        )
+
+    async with make_client(handler) as client:
+        result = await probe_provider("llm", resolved(), KEY, client=client)
+    assert (result.ok, result.error) == (False, "response too large")
+    assert produced * len(chunk) <= 2 * probe_mod.MAX_LINE_BYTES + len(chunk)
+
+
+async def test_llm_many_small_lines_total_is_capped() -> None:
+    line = b": keep-alive\n" * 1000
+
+    class Many(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            for _ in range(10_000):
+                yield line
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=Many())
+
+    async with make_client(handler) as client:
+        result = await probe_provider("llm", resolved(), KEY, client=client)
+    assert (result.ok, result.error) == (False, "response too large")
+
+
+@pytest.mark.parametrize("kind", ["llm", "stt", "tts"])
+async def test_identity_encoding_requested_and_compressed_answer_refused(kind: str) -> None:
+    seen: list[httpx.Request] = []
+    bomb = gzip.compress(bytes(50 * 1024 * 1024))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200,
+            headers={"content-encoding": "gzip", "content-type": "application/octet-stream"},
+            content=bomb,
+        )
+
+    async with make_client(handler) as client:
+        result = await probe_provider(kind, resolved(), KEY, client=client)
+    assert seen[0].headers["accept-encoding"] == "identity"
+    assert (result.ok, result.error) == (False, "unsupported content encoding")

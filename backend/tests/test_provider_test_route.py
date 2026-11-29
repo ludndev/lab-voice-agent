@@ -3,11 +3,13 @@
 import asyncio
 import io
 from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import text
 
 from voicelab.api.health import get_livekit_probe
 from voicelab.api.main import create_app
@@ -260,3 +262,56 @@ async def test_float_latency_stored_is_read(app: FastAPI, client: httpx.AsyncCli
         await session.commit()
     body = (await client.get("/v1/providers/stt")).json()
     assert body["last_test"]["latency_ms"] == 12
+
+
+@pytest.mark.parametrize("stored", ['["junk"]', '"junk"', "42"])
+async def test_non_dict_stored_last_test_loads_and_api_works(
+    app: FastAPI, client: httpx.AsyncClient, stored: str
+) -> None:
+    async with app.state.session_factory() as session:
+        await session.execute(
+            text("UPDATE provider_config SET last_test = :v WHERE kind = 'stt'"), {"v": stored}
+        )
+        await session.commit()
+    assert (await client.get("/v1/providers/stt")).json()["last_test"] is None
+    assert (await client.get("/v1/providers")).status_code == 200
+    assert (await client.get("/v1/status")).status_code == 200
+    assert (await client.put("/v1/providers/stt", json={"preset": "custom"})).status_code == 200
+    assert (await client.post("/v1/providers/stt/test")).json()["ok"] is True
+    assert (await client.get("/v1/providers/stt")).json()["last_test"]["ok"] is True
+
+
+async def test_result_not_stored_if_configuration_changed_meanwhile(
+    client: httpx.AsyncClient, provider: Provider
+) -> None:
+    release = asyncio.Event()
+    gate = asyncio.Event()
+
+    class Blocking(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            gate.set()
+            await release.wait()
+            yield SSE.encode()
+
+    provider.respond = lambda r: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=Blocking()
+    )
+    task = asyncio.create_task(client.post("/v1/providers/llm/test"))
+    await asyncio.wait_for(gate.wait(), 5)
+    put = await client.put(
+        "/v1/providers/llm", json={"preset": "local", "base_url": "http://other.test/v1"}
+    )
+    assert put.status_code == 200
+    release.set()
+    body = (await task).json()
+    assert body["ok"] is True
+    assert "configuration changed during the test" in body["detail"]
+    assert (await client.get("/v1/providers/llm")).json()["last_test"] is None
+
+
+async def test_probe_client_ignores_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    async with asynccontextmanager(get_probe_client)() as probe_client:
+        assert not probe_client._mounts  # pyright: ignore[reportPrivateUsage]
+        assert probe_client.follow_redirects is False

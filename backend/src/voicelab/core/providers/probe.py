@@ -37,6 +37,7 @@ CONNECT_TIMEOUT_S = 5.0
 TOTAL_TIMEOUT_S = 30.0
 MAX_BODY_BYTES = 1024 * 1024  # LLM and STT responses
 MAX_AUDIO_BYTES = 2 * 1024 * 1024  # TTS: read and counted up to here, then the stream is closed
+MAX_LINE_BYTES = 64 * 1024  # LLM stream: longest accepted line (an event is a few hundred bytes)
 
 TTS_PHRASE = "Bonjour, ceci est un test de synthèse vocale."
 LLM_PROMPT = "Reply with one short word."
@@ -93,11 +94,17 @@ async def _open(
     client: httpx.AsyncClient, url: str, headers: dict[str, str], **kwargs: Any
 ) -> AsyncIterator[httpx.Response]:
     """POST and stream; anything but a 200 is a sanitised failure (the body is not read)."""
+    # identity: the byte caps then apply to what is actually received (no compression bomb).
+    headers = {**headers, "Accept-Encoding": "identity"}
     async with client.stream(
         "POST", url, headers=headers, timeout=_TIMEOUT, follow_redirects=False, **kwargs
     ) as response:
         if response.status_code != 200:
             raise _Failure(_status_error(response.status_code))
+        encoding = response.headers.get("content-encoding", "identity").strip().lower()
+        if encoding not in ("", "identity"):
+            # Refused before reading, so no body is ever decompressed (bytes read = wire bytes).
+            raise _Failure("unsupported content encoding")
         yield response
 
 
@@ -118,6 +125,38 @@ def _is_json(response: httpx.Response) -> bool:
 
 def _ms(start: float) -> int:
     return round((time.perf_counter() - start) * 1000)
+
+
+_DONE = object()
+
+
+def _parse_sse_line(line: bytes) -> dict[str, Any] | object | None:
+    """One SSE line: None (ignored), `_DONE`, or a valid chat chunk; else a sanitised failure."""
+    text = line.decode("utf-8", errors="replace").strip()
+    if not text.startswith("data:"):
+        return None
+    data = text[5:].strip()
+    if data == "[DONE]":
+        return _DONE
+    try:
+        event = json.loads(data)
+    except ValueError:
+        raise _Failure("malformed stream event") from None
+    if not isinstance(event, dict):
+        raise _Failure("unexpected response format")
+    if "error" in event:
+        raise _Failure("provider reported an error in the stream")
+    if not isinstance(event.get("choices"), list):
+        raise _Failure("unexpected response format")
+    return event
+
+
+def _has_content(event: Any) -> bool:
+    for choice in event["choices"]:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if isinstance(delta, dict) and delta.get("content"):
+            return True
+    return False
 
 
 async def _probe_llm(
@@ -142,34 +181,32 @@ async def _probe_llm(
         first_token: int | None = None
         chunks = 0
         received = 0
-        async for line in resp.aiter_lines():
-            received += len(line)
+        pending = b""
+        done = False
+        async for raw in resp.aiter_bytes():
+            received += len(raw)
             if received > MAX_BODY_BYTES:
                 raise _Failure("response too large")
-            line = line.strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
+            pending += raw
+            *lines, pending = pending.split(b"\n")
+            if len(pending) > MAX_LINE_BYTES:
+                raise _Failure("response too large")
+            for line in lines:
+                event = _parse_sse_line(line)
+                if event is _DONE:
+                    done = True
+                    break
+                if event is None:
+                    continue
+                chunks += 1
+                if first_token is None and _has_content(event):
+                    first_token = _ms(start)
+            if done:
                 break
-            try:
-                event = json.loads(data)
-            except ValueError:
-                raise _Failure("malformed stream event") from None
-            if not isinstance(event, dict):
-                raise _Failure("unexpected response format")
-            if "error" in event:
-                raise _Failure("provider reported an error in the stream")
-            choices = event.get("choices")
-            if not isinstance(choices, list):
-                raise _Failure("unexpected response format")
-            chunks += 1
-            if first_token is None:
-                for choice in choices:
-                    delta = choice.get("delta") if isinstance(choice, dict) else None
-                    if isinstance(delta, dict) and delta.get("content"):
-                        first_token = _ms(start)
-                        break
+        if not done and pending.strip():
+            event = _parse_sse_line(pending)
+            if isinstance(event, dict):
+                chunks += 1
         if chunks == 0:
             raise _Failure("empty or unexpected response")
         return first_token, f"{chunks} stream chunk(s)"

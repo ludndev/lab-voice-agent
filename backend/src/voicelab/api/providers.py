@@ -15,7 +15,8 @@ import httpx
 from fastapi import Body, Depends
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 
 from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
@@ -275,8 +276,9 @@ async def update_provider(
 
 async def get_probe_client() -> AsyncIterator[httpx.AsyncClient]:
     """HTTP client of the provider probes. Never follows redirects (the key must stay on the
-    configured host). Overridden in tests with a mock transport."""
-    async with httpx.AsyncClient(follow_redirects=False) as client:
+    configured host) and ignores proxy environment variables (`trust_env=False`): the probe goes
+    straight to the configured URL. Overridden in tests with a mock transport."""
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
         yield client
 
 
@@ -318,14 +320,41 @@ async def run_provider_test(
         raise ApiError(
             409, ErrorCode.CONFLICT, f"A test of the {kind.value} provider is already running."
         ) from None
-    row = await session.get(ProviderConfig, kind.value)
-    if row is None:
-        # Same default as the read view for a provider that was never configured.
-        row = ProviderConfig(kind=kind.value, preset=ProviderPreset.CLOUD_START.value)
-        session.add(row)
-    row.last_test = result.model_dump(mode="json")
-    if row.updated_at is not None:
-        # `updated_at` tracks configuration changes only: keep it despite the column's onupdate.
-        flag_modified(row, "updated_at")
-    await session.commit()
+    # Re-read the configuration: a PUT during the probe makes the result describe another target.
+    current = await session.get(ProviderConfig, kind.value, populate_existing=True)
+    if resolve_provider(kind, current, settings) != resolved:
+        note = "configuration changed during the test, result not stored"
+        await session.rollback()
+        return result.model_copy(
+            update={"detail": f"{result.detail}; {note}" if result.detail else note}
+        )
+    stored = result.model_dump(mode="json")
+    await session.rollback()
+    if not await _store_last_test(session, kind, stored):
+        # The row appeared between our update and insert (concurrent PUT): update it instead.
+        await _store_last_test(session, kind, stored)
     return result
+
+
+async def _store_last_test(session: DbSession, kind: ProviderKind, stored: dict[str, Any]) -> bool:
+    """Set only `last_test` (and keep `updated_at`, which tracks configuration changes), in one
+    statement so a concurrent PUT is never overwritten. Inserts the row if it does not exist.
+    Returns False when the insert lost a race."""
+    outcome = await session.execute(
+        update(ProviderConfig)
+        .where(ProviderConfig.kind == kind.value)
+        .values(last_test=stored, updated_at=ProviderConfig.updated_at)
+    )
+    if getattr(outcome, "rowcount", 0) > 0:
+        await session.commit()
+        return True
+    # Same default preset as the read view for a provider that was never configured.
+    session.add(
+        ProviderConfig(kind=kind.value, preset=ProviderPreset.CLOUD_START.value, last_test=stored)
+    )
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        return False
+    return True

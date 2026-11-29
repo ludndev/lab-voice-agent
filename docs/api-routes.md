@@ -66,7 +66,7 @@ Envoie une vraie requête au fournisseur configuré (valeurs effectives : base d
 
 `base_url` est jointe sans doublon de barre (`https://h/v1`, `https://h/v1/` et `https://h/v1//` donnent le même chemin). Si `base_url`, `model` (ou `voice` pour `tts`) manque, aucune requête n'est envoyée : `ok: false` avec un message explicite.
 
-Mesures : `latency_ms` (durée totale de la sonde, arrondie) et `first_byte_ms` (premier jeton du flux pour `llm`, premier octet audio pour `tts` ; `null` pour `stt` ou une réponse non diffusée).
+Mesures : `latency_ms` (durée totale de la sonde, arrondie) et `first_byte_ms` (premier jeton du flux pour `llm`, premier octet audio pour `tts` ; `null` pour `stt` ou une réponse non diffusée). `first_byte_ms` inclut le temps de connexion et de négociation TLS.
 
 **Un fournisseur en échec n'est pas une erreur HTTP** : la sonde elle-même a fonctionné, la réponse est `200` avec `ok: false` et `error` assaini. `502` et `504` ne sont pas utilisés. Les erreurs possibles : `401` (jeton admin), `422` (`kind` inconnu), `409` (`conflict`) si un test du même `kind` est déjà en cours (un seul test à la fois par `kind`, pour ne pas marteler le fournisseur ; les autres `kind` ne sont pas bloqués).
 
@@ -78,8 +78,11 @@ La clé est lue dans l'environnement selon le `kind` (`LLM_API_KEY`, `STT_API_KE
 
 - `base_url` est choisie par l'administrateur et peut viser un hôte interne volontairement (Ollama local, Speaches, Kokoro sur le réseau Docker). Aucune liste d'hôtes autorisés n'est appliquée : seul l'administrateur authentifié peut déclencher un test.
 - **Les redirections ne sont jamais suivies** (`follow_redirects=False`) : un `3xx` donne `ok: false` (`HTTP 307 Temporary Redirect (redirect not followed)`). La clé ne peut donc pas être envoyée à un autre hôte.
+- Le client des sondes n'utilise pas les variables d'environnement de proxy (`trust_env=False`) : la requête, et donc la clé, va directement à la `base_url` configurée et jamais à un proxy.
+- `Accept-Encoding: identity` est envoyé et une réponse compressée est refusée (`unsupported content encoding`) : les plafonds d'octets s'appliquent aux octets reçus, pas à une taille décompressée.
+- Le verrou « un test à la fois par `kind` » est propre au processus (en mémoire) : avec plusieurs processus API, deux tests du même `kind` peuvent se chevaucher.
 - Messages d'erreur assainis, jamais le corps de la réponse, une URL ou le message d'une exception : `HTTP <code> <phrase standard>`, `timeout`, `connection failed`, `network error (<classe>)`, `malformed JSON response`, `response too large`, etc.
-- Délais : connexion 5 s, total 30 s par sonde. Corps JSON/texte limités à 1 Mio ; l'audio est lu en flux et compté, la lecture s'arrête à 2 Mio (`detail` indique `read capped`), jamais de tampon non borné.
+- Délais : connexion 5 s, total 30 s par sonde. Corps JSON/texte et flux LLM limités à 1 Mio au total et 64 Kio par ligne de flux (le découpage en lignes est fait à la main sur des morceaux d'octets, pour qu'une ligne sans fin ne consomme pas la mémoire) ; l'audio est lu en flux et compté, la lecture s'arrête à 2 Mio (`detail` indique `read capped`), jamais de tampon non borné.
 
 ### Forme stockée (`provider_config.last_test`)
 
@@ -98,7 +101,9 @@ Le résultat est écrit tel quel avec `model_dump(mode="json")` (`ProviderTestRe
 
 - `ok` booléen ; `latency_ms` et `first_byte_ms` entiers (millisecondes, arrondis) ou `null` ; `at` date UTC ISO 8601 ; `error` chaîne assainie ou `null` ; `detail` information libre ou `null`.
 - Le lecteur `parse_last_test` est tolérant : une valeur qui n'est pas un objet, ou aux types invalides, se lit `null` ; une latence flottante déjà stockée est arrondie ; les champs inconnus sont ignorés (jamais relayés).
-- La ligne `provider_config` du `kind` est créée si elle manque (préréglage `cloud-start`, comme la vue par défaut). `updated_at` n'est **pas** modifié par un test : il reste la date du dernier changement de configuration.
+- La ligne `provider_config` du `kind` est créée si elle manque (préréglage `cloud-start`, comme la vue par défaut). L'écriture est un seul `UPDATE` de `last_test` (insertion seulement si aucune ligne n'existe, avec reprise en cas de course) : un `PUT` concurrent n'est jamais écrasé et `updated_at` n'est **pas** modifié, il reste la date du dernier changement de configuration.
+- Si `base_url`, `model` ou `voice` effectifs changent pendant le test, le résultat n'est pas stocké : il est renvoyé avec la mention `configuration changed during the test, result not stored` dans `detail`.
+- La colonne `last_test` est du JSON simple : une valeur non-objet déjà présente en base se charge (lue `null`) au lieu de faire échouer le chargement de la ligne.
 - Le résultat est visible dans `GET /v1/providers`, `GET /v1/providers/{kind}` et `GET /v1/status`.
 
 ## `GET /v1/settings`
@@ -120,7 +125,7 @@ Aucune de ces valeurs n'est mise en cache : chaque requête ouvre sa session et 
 - API OpenAI, transcription audio (champs multipart `file`, `model`, `response_format`) : https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create
 - API OpenAI, synthèse vocale (`model`, `input`, `voice`, `response_format` dont `pcm`) : https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create
 - OpenRouter, présentation de l'API (base `https://openrouter.ai/api/v1`, `Authorization: Bearer`) : https://openrouter.ai/docs/api-reference/overview ; complétions de chat (`max_tokens`, `stream`) : https://openrouter.ai/docs/api-reference/chat-completion. OpenRouter propose aussi `POST /audio/transcriptions` (JSON `input_audio` ou multipart `file`) et `POST /audio/speech`, d'après sa spécification https://openrouter.ai/openapi.json (constaté dans `paths`) ; la page de présentation ne les mentionne pas.
-- Ollama, compatibilité OpenAI (`/v1/chat/completions`, `/v1/audio/speech` en WAV ou PCM, `/v1/audio/transcriptions`, clé ignorée en local) : https://docs.ollama.com/api/openai-compatibility (dépôt : https://github.com/ollama/ollama/blob/main/docs/openai.md, page introuvable à cet emplacement lors de la lecture)
+- Ollama, compatibilité OpenAI (`/v1/chat/completions`, `/v1/audio/speech` en WAV ou PCM, `/v1/audio/transcriptions`, clé ignorée en local) : https://docs.ollama.com/api/openai-compatibility (l'ancien chemin `docs/openai.md` du dépôt https://github.com/ollama/ollama renvoie 404 ; la page à jour est celle-ci)
 - Speaches (serveur compatible OpenAI, `POST /v1/audio/transcriptions` avec `file` et `model`) : https://speaches.ai/usage/speech-to-text/
 - Kokoro-FastAPI (`POST /v1/audio/speech` : `model`, `input`, `voice`, `response_format` dont `pcm`) : https://github.com/remsky/Kokoro-FastAPI
 - httpx, délais (`connect`, `read`, `write`, `pool` ; le délai de lecture s'applique à chaque morceau, d'où le plafond global de 30 s) : https://www.python-httpx.org/advanced/timeouts/
