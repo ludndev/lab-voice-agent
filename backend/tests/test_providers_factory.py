@@ -1,0 +1,315 @@
+"""T-032: provider factory (offline: fake keys, no network, temp SQLite)."""
+
+import json
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from voicelab.core.config import Settings
+from voicelab.core.db import create_engine, create_session_factory
+from voicelab.core.models import Base, ProviderConfig
+from voicelab.core.providers.factory import (
+    KEYLESS_PLACEHOLDER,
+    MAX_BASE_URL_LEN,
+    PRESET_DEFAULTS,
+    ProviderBuildError,
+    ResolvedProviderSet,
+    build_livekit_providers,
+    resolve_all,
+)
+
+# Fake keys are built at runtime (never token-shaped literals in the source).
+LLM_KEY = "-".join(["fake", "llm", "value", "1" * 12])
+STT_KEY = "-".join(["fake", "stt", "value", "2" * 12])
+TTS_KEY = "-".join(["fake", "tts", "value", "3" * 12])
+ALL_KEYS = (LLM_KEY, STT_KEY, TTS_KEY)
+
+Factory = async_sessionmaker[AsyncSession]
+
+
+def make_settings(**kwargs: Any) -> Settings:
+    base: dict[str, Any] = {
+        "llm_base_url": "https://llm.example.com/v1",
+        "llm_model": "env-llm",
+        "stt_base_url": "https://stt.example.com/v1",
+        "stt_model": "env-stt",
+        "tts_base_url": "https://tts.example.com/v1",
+        "tts_model": "env-tts",
+        "tts_voice": "env-voice",
+        "llm_api_key": LLM_KEY,
+        "stt_api_key": STT_KEY,
+        "tts_api_key": TTS_KEY,
+    }
+    base.update(kwargs)
+    return Settings(_env_file=None, **base)  # type: ignore[call-arg, arg-type]
+
+
+@pytest.fixture
+async def factory(tmp_path: Path) -> AsyncIterator[Factory]:
+    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'p.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield create_session_factory(engine)
+    await engine.dispose()
+
+
+async def put_row(factory: Factory, kind: str, **values: Any) -> None:
+    async with factory() as s:
+        row = await s.get(ProviderConfig, kind)
+        if row is None:
+            row = ProviderConfig(kind=kind)
+            s.add(row)
+        for k, v in values.items():
+            setattr(row, k, v)
+        await s.commit()
+
+
+# --- resolution ---------------------------------------------------------------------------
+
+
+async def test_env_only_without_rows(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    assert (r.llm.base_url, r.llm.model, r.llm.voice) == (
+        "https://llm.example.com/v1",
+        "env-llm",
+        None,
+    )
+    assert (r.stt.base_url, r.stt.model, r.stt.voice) == (
+        "https://stt.example.com/v1",
+        "env-stt",
+        None,
+    )
+    assert (r.tts.base_url, r.tts.model, r.tts.voice) == (
+        "https://tts.example.com/v1",
+        "env-tts",
+        "env-voice",
+    )
+    assert r.problems() == []
+    assert (r.llm.has_key, r.stt.has_key, r.tts.has_key) == (True, True, True)
+
+
+async def test_row_wins_blank_falls_back_voice_only_tts(factory: Factory) -> None:
+    await put_row(
+        factory, "llm", preset="custom", base_url="http://row-llm/v1", model="  ", voice="x"
+    )
+    await put_row(factory, "tts", preset="custom", model="row-tts", voice="row-voice")
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    assert r.llm.base_url == "http://row-llm/v1"
+    assert r.llm.model == "env-llm"  # blank row value -> env
+    assert r.llm.voice is None  # voice exists for tts only
+    assert (r.tts.model, r.tts.voice) == ("row-tts", "row-voice")
+    assert r.tts.base_url == "https://tts.example.com/v1"
+
+
+async def test_reread_on_every_call_without_caching(factory: Factory) -> None:
+    await put_row(factory, "llm", preset="custom", model="first")
+    async with factory() as s:  # one long-lived session, as a worker could hold
+        assert (await resolve_all(s, make_settings())).llm.model == "first"
+        await put_row(factory, "llm", model="second")
+        assert (await resolve_all(s, make_settings())).llm.model == "second"
+        # environment changes are honoured too
+        assert (await resolve_all(s, make_settings(tts_voice="other"))).tts.voice == "other"
+
+
+async def test_language_defaults_and_validation(factory: Factory) -> None:
+    await put_row(factory, "tts", preset="local")
+    await put_row(factory, "stt", preset="local")
+    env = make_settings(tts_voice="")
+    async with factory() as s:
+        fr = await resolve_all(s, env)
+        en = await resolve_all(s, env, "en")
+        assert (fr.language, fr.stt.language) == ("fr", "fr")
+        assert (en.language, en.stt.language, en.tts.language) == ("en", "en", "en")
+        assert fr.tts.voice == PRESET_DEFAULTS["local"]["tts"]["voice"]["fr"]
+        assert en.tts.voice == PRESET_DEFAULTS["local"]["tts"]["voice"]["en"]
+        # an explicit voice stays overridable
+        assert (await resolve_all(s, make_settings(tts_voice="mine"), "en")).tts.voice == "mine"
+        with pytest.raises(ProviderBuildError, match="unsupported language"):
+            await resolve_all(s, env, "de")
+
+
+async def test_preset_defaults_are_the_last_layer(factory: Factory) -> None:
+    empty = make_settings(llm_base_url="", llm_model="", stt_base_url="", stt_model="")
+    await put_row(factory, "llm", preset="cloud-start")
+    async with factory() as s:
+        r = await resolve_all(s, empty)
+    assert r.llm.base_url == PRESET_DEFAULTS["cloud-start"]["llm"]["base_url"]
+    assert r.llm.model is None  # no default model: the owner/admin chooses
+    assert r.stt.base_url is None
+
+
+# --- building -----------------------------------------------------------------------------
+
+
+async def test_build_mixed_arguments_reach_livekit_objects(factory: Factory) -> None:
+    await put_row(factory, "tts", preset="mixed", model="tts-m", voice="v1")
+    async with factory() as s:
+        r = await resolve_all(s, make_settings(), "en")
+    p = build_livekit_providers(r, make_settings())
+    assert p.llm.model == "env-llm"
+    assert p.llm._client.base_url.host == "llm.example.com"
+    assert p.llm._client.api_key == LLM_KEY
+    assert p.stt.model == "env-stt"
+    assert p.stt._opts.languages == ["en"]
+    assert p.stt._client.base_url.host == "stt.example.com"
+    assert p.stt._client.api_key == STT_KEY
+    assert p.tts.model == "tts-m"
+    assert p.tts._opts.voice == "v1"
+    assert p.tts._client.base_url.host == "tts.example.com"
+    assert p.tts._client.api_key == TTS_KEY
+
+
+async def test_language_override_at_build_time(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    assert build_livekit_providers(r, make_settings()).stt._opts.languages == ["fr"]
+    assert build_livekit_providers(r, make_settings(), "en").stt._opts.languages == ["en"]
+    with pytest.raises(ProviderBuildError):
+        build_livekit_providers(r, make_settings(), "xx")
+
+
+async def test_build_local_preset_without_keys(factory: Factory) -> None:
+    for kind in ("llm", "stt", "tts"):
+        await put_row(factory, kind, preset="local", model=f"m-{kind}")
+    env = make_settings(
+        llm_base_url="",
+        stt_base_url="",
+        tts_base_url="",
+        tts_voice="",
+        llm_api_key="",
+        stt_api_key="",
+        tts_api_key="",
+    )
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    assert not (r.llm.has_key or r.stt.has_key or r.tts.has_key)
+    p = build_livekit_providers(r, env)
+    assert p.llm._client.base_url.host == "ollama"
+    assert p.llm._client.api_key == KEYLESS_PLACEHOLDER
+    assert p.tts._opts.voice == PRESET_DEFAULTS["local"]["tts"]["voice"]["fr"]
+    assert p.stt._opts.languages == ["fr"]
+
+
+async def test_missing_values_raise_non_secret_errors(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings(stt_base_url="", llm_model="", tts_voice=""))
+    with pytest.raises(ProviderBuildError) as exc:
+        build_livekit_providers(r, make_settings())
+    msg = str(exc.value)
+    assert "stt: base_url is not set" in msg and "llm: model is not set" in msg
+    assert not any(k in msg for k in ALL_KEYS)
+
+    async with factory() as s:
+        r = await resolve_all(s, make_settings(tts_voice=""))
+    with pytest.raises(ProviderBuildError, match="tts: voice is not set"):
+        build_livekit_providers(r, make_settings())
+
+
+async def test_missing_key_for_remote_endpoint_and_bad_url(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings(stt_api_key=""))
+        bad = await resolve_all(s, make_settings(llm_base_url="ftp://x"))
+    with pytest.raises(ProviderBuildError, match="STT_API_KEY is not set"):
+        build_livekit_providers(r, make_settings(stt_api_key=""))
+    with pytest.raises(ProviderBuildError, match="llm: base_url must be an http"):
+        build_livekit_providers(bad, make_settings())
+
+
+# --- no key anywhere ----------------------------------------------------------------------
+
+
+async def test_no_key_in_resolved_set_repr_or_metadata(factory: Factory) -> None:
+    env = make_settings()
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    meta = r.to_dispatch_metadata()
+    blob = json.dumps(meta) + repr(r) + str(r) + repr(r.llm)
+    for key in ALL_KEYS:
+        assert key not in blob
+    assert set(meta) == {"version", "language", "llm", "stt", "tts"}
+    for part in ("llm", "stt", "tts"):
+        assert set(meta[part]) == {"preset", "base_url", "model", "voice", "has_key"}
+
+
+# --- dispatch metadata --------------------------------------------------------------------
+
+
+async def metadata(factory: Factory) -> dict[str, Any]:
+    await put_row(factory, "tts", preset="cloud-start", voice="nova")
+    async with factory() as s:
+        return (await resolve_all(s, make_settings(), "en")).to_dispatch_metadata()
+
+
+async def test_metadata_round_trip(factory: Factory) -> None:
+    meta = await metadata(factory)
+    back = ResolvedProviderSet.from_dispatch_metadata(json.loads(json.dumps(meta)))
+    assert back.to_dispatch_metadata() == meta
+    assert (back.language, back.stt.language, back.tts.voice, back.llm.voice) == (
+        "en",
+        "en",
+        "nova",
+        None,
+    )
+    # the worker builds from the round-tripped value with its own environment
+    assert build_livekit_providers(back, make_settings()).tts._opts.voice == "nova"
+
+
+async def test_metadata_rejections(factory: Factory) -> None:
+    meta = await metadata(factory)
+
+    def mutate(fn: Callable[[dict[str, Any]], object]) -> dict[str, Any]:
+        copy = json.loads(json.dumps(meta))
+        fn(copy)
+        return copy
+
+    bad: list[dict[str, Any]] = [
+        mutate(lambda m: m.update(api_key="x")),
+        mutate(lambda m: m["llm"].update(api_key="x")),
+        mutate(lambda m: m["tts"].update(extra=1)),
+        mutate(lambda m: m.pop("stt")),
+        mutate(lambda m: m["llm"].pop("has_key")),
+        mutate(lambda m: m.update(version=2)),
+        mutate(lambda m: m.update(language="de")),
+        mutate(lambda m: m["llm"].update(has_key="yes")),
+        mutate(lambda m: m["llm"].update(model=5)),
+        mutate(lambda m: m["llm"].update(base_url="h" * (MAX_BASE_URL_LEN + 1))),
+        mutate(lambda m: m["tts"].update(voice="v" * 101)),
+        mutate(lambda m: m["llm"].update(voice="not-for-llm")),
+    ]
+    for item in bad:
+        with pytest.raises(ProviderBuildError, match="invalid provider metadata"):
+            ResolvedProviderSet.from_dispatch_metadata(item)
+    with pytest.raises(ProviderBuildError):
+        ResolvedProviderSet.from_dispatch_metadata("nope")  # type: ignore[arg-type]
+
+
+async def test_metadata_error_does_not_echo_values(factory: Factory) -> None:
+    meta = await metadata(factory)
+    meta["llm"]["model"] = 123456789
+    meta["llm"]["leaked"] = LLM_KEY
+    with pytest.raises(ProviderBuildError) as exc:
+        ResolvedProviderSet.from_dispatch_metadata(meta)
+    assert LLM_KEY not in str(exc.value) and "123456789" not in str(exc.value)
+
+
+# --- presets table ------------------------------------------------------------------------
+
+
+def test_preset_table_sanity() -> None:
+    assert {"cloud-start", "local", "mixed", "custom"} <= set(PRESET_DEFAULTS)
+    for kinds in PRESET_DEFAULTS.values():
+        assert set(kinds) <= {"llm", "stt", "tts"}
+        for kind, fields in kinds.items():
+            assert set(fields) <= {"base_url", "model", "voice"}
+            if "voice" in fields:
+                assert kind == "tts"
+                assert set(fields["voice"]) == {"fr", "en"}
+            if "base_url" in fields:
+                assert fields["base_url"].startswith(("http://", "https://"))
+    assert PRESET_DEFAULTS["cloud-start"]["llm"]["base_url"] == "https://openrouter.ai/api/v1"
+    assert PRESET_DEFAULTS["mixed"] == {}

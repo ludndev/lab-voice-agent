@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-000, T-022
 - **Branch:** `feat/t-032-provider-factory`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 core/providers: build LiveKit LLM/STT/TTS objects from provider_config + env; admin values override env, keys env-only; re-read per call. Verify what OpenRouter really offers; this ticket asks the user for the V1 STT/TTS provider and documents it.
