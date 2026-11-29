@@ -14,9 +14,9 @@ from sqlalchemy import text
 from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
 from voicelab.api.health import CHECK_TIMEOUT_S, LiveKitProbe, get_livekit_probe
-from voicelab.api.providers import ProviderTestResult, parse_last_test
 from voicelab.core.channel_status import ChannelStatus, ChannelStatusProvider, NoChannels
 from voicelab.core.models import ProviderConfig, ProviderKind
+from voicelab.core.providers.results import ProviderTestResult, parse_last_test
 
 router = v1_router(tags=["status"])
 log = structlog.get_logger("voicelab.api.status")

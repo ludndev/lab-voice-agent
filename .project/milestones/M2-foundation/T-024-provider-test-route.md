@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-022
 - **Branch:** `feat/t-024-provider-test-route`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Mini completion, sample transcription, short synthesis, latency in ms, stored as last_test; status endpoint reports last test.
