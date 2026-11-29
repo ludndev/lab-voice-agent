@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
-from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Body, Depends
@@ -22,42 +21,29 @@ from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
 from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
 from voicelab.core.config import Settings
-from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset, utcnow
+from voicelab.core.models import (
+    AgentProfile,
+    ProviderConfig,
+    ProviderKind,
+    ProviderPreset,
+    utcnow,
+)
 from voicelab.core.providers.probe import ProbeBusy, probe_provider
-from voicelab.core.providers.resolve import resolve_provider
+from voicelab.core.providers.resolve import (
+    DEFAULT_LANGUAGE,
+    effective_preset,
+    env_overrides_local_preset,
+    has_forbidden_chars,
+    normalize_base_url,
+    normalize_language,
+    resolve_provider,
+)
 from voicelab.core.providers.results import ProviderTestResult, parse_last_test
 
 router = v1_router(tags=["providers"])
 
-MAX_URL_LEN = 500
 MAX_MODEL_LEN = 200
 MAX_VOICE_LEN = 100
-
-
-def normalize_base_url(value: str | None) -> str | None:
-    """http(s) only, no userinfo, query or fragment; lowercase scheme and host; no trailing
-    slash. Blank means unset. Error messages never contain the value."""
-    if value is None or not value.strip():
-        return None
-    value = value.strip()
-    if len(value) > MAX_URL_LEN:
-        raise ValueError(f"base_url must be at most {MAX_URL_LEN} characters")
-    if any(c.isspace() or ord(c) < 32 for c in value):
-        raise ValueError("base_url must not contain spaces or control characters")
-    try:
-        parts = urlsplit(value)
-        _ = parts.port  # raises on an invalid port
-    except ValueError:
-        raise ValueError("base_url is not a valid URL") from None
-    if parts.scheme.lower() not in ("http", "https"):
-        raise ValueError("base_url must start with http:// or https://")
-    if not parts.hostname:
-        raise ValueError("base_url must contain a host")
-    if "@" in parts.netloc:
-        raise ValueError("base_url must not contain credentials")
-    if parts.query or parts.fragment:
-        raise ValueError("base_url must not contain a query string or a fragment")
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
 
 
 def _blank_to_none(value: str | None, name: str, max_len: int) -> str | None:
@@ -66,8 +52,8 @@ def _blank_to_none(value: str | None, name: str, max_len: int) -> str | None:
     value = value.strip()
     if len(value) > max_len:
         raise ValueError(f"{name} must be at most {max_len} characters")
-    if any(ord(c) < 32 for c in value):
-        raise ValueError(f"{name} must not contain control characters")
+    if has_forbidden_chars(value):
+        raise ValueError(f"{name} must not contain control or invisible characters")
     return value
 
 
@@ -154,6 +140,11 @@ class ProviderOut(BaseModel):
     effective: EffectiveProvider
     last_test: ProviderTestResult | None
     updated_at: datetime | None
+    warning: str | None = Field(
+        default=None,
+        description="Set when the effective configuration looks wrong (for example the local "
+        "preset overridden by a non-local LLM_BASE_URL from the environment).",
+    )
 
 
 class ProviderList(BaseModel):
@@ -162,14 +153,20 @@ class ProviderList(BaseModel):
     providers: list[ProviderOut]
 
 
+async def agent_language(session: DbSession) -> str:
+    """Language of the agent profile (voice defaults depend on it); `fr` when unavailable."""
+    profile = await session.get(AgentProfile, "default", populate_existing=True)
+    return normalize_language(profile.language if profile else None)
+
+
 def provider_view(
-    kind: ProviderKind, row: ProviderConfig | None, settings: Settings
+    kind: ProviderKind,
+    row: ProviderConfig | None,
+    settings: Settings,
+    language: str = DEFAULT_LANGUAGE,
 ) -> ProviderOut:
-    resolved = resolve_provider(kind, row, settings)
-    try:
-        preset = ProviderPreset(row.preset) if row else ProviderPreset.CLOUD_START
-    except ValueError:
-        preset = ProviderPreset.CUSTOM
+    resolved = resolve_provider(kind, row, settings, language)
+    preset = effective_preset(row)
     return ProviderOut(
         kind=kind,
         preset=preset,
@@ -182,6 +179,11 @@ def provider_view(
         ),
         last_test=parse_last_test(row.last_test) if row else None,
         updated_at=row.updated_at if row else None,
+        warning=(
+            "preset is local but LLM_BASE_URL (environment) points to a non-local endpoint"
+            if env_overrides_local_preset(kind, row, settings)
+            else None
+        ),
     )
 
 
@@ -218,8 +220,10 @@ _EXAMPLES: dict[str, Any] = {
 async def list_providers(session: DbSession, settings: AppSettings) -> ProviderList:
     """LLM, STT and TTS with their effective values, key presence and last test."""
     out: list[ProviderOut] = []
+    language = await agent_language(session)
     for kind in ProviderKind:
-        out.append(provider_view(kind, await session.get(ProviderConfig, kind.value), settings))
+        row = await session.get(ProviderConfig, kind.value)
+        out.append(provider_view(kind, row, settings, language))
     return ProviderList(providers=out)
 
 
@@ -233,7 +237,8 @@ async def get_provider(
     kind: ProviderKind, session: DbSession, settings: AppSettings
 ) -> ProviderOut:
     """`kind` is `llm`, `stt` or `tts` (anything else is a 422)."""
-    return provider_view(kind, await session.get(ProviderConfig, kind.value), settings)
+    row = await session.get(ProviderConfig, kind.value)
+    return provider_view(kind, row, settings, await agent_language(session))
 
 
 @router.put(
@@ -271,7 +276,7 @@ async def update_provider(
     row.updated_at = utcnow()
     await session.commit()
     await session.refresh(row)
-    return provider_view(kind, row, settings)
+    return provider_view(kind, row, settings, await agent_language(session))
 
 
 async def get_probe_client() -> AsyncIterator[httpx.AsyncClient]:
@@ -311,7 +316,8 @@ async def run_provider_test(
     A concurrent test of the same kind gets `409`.
     """
     row = await session.get(ProviderConfig, kind.value)
-    resolved = resolve_provider(kind, row, settings)
+    language = await agent_language(session)
+    resolved = resolve_provider(kind, row, settings, language)
     await session.rollback()  # end the read transaction: no connection held during the probe
     key = getattr(settings, f"{kind.value}_api_key").get_secret_value().strip() or None
     try:
@@ -322,7 +328,8 @@ async def run_provider_test(
         ) from None
     # Re-read the configuration: a PUT during the probe makes the result describe another target.
     current = await session.get(ProviderConfig, kind.value, populate_existing=True)
-    if resolve_provider(kind, current, settings) != resolved:
+    current_language = await agent_language(session)
+    if resolve_provider(kind, current, settings, current_language) != resolved:
         note = "configuration changed during the test, result not stored"
         await session.rollback()
         return result.model_copy(

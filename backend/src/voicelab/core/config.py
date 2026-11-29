@@ -90,7 +90,8 @@ class Settings(BaseSettings):
     livekit_api_secret: SecretStr = SecretStr(DEV_LIVEKIT_API_SECRET)
 
     # Models (OpenAI-compatible endpoints)
-    llm_base_url: str = "https://openrouter.ai/api/v1"
+    # Empty by default: the preset supplies it (cloud-start: OpenRouter, local: Ollama).
+    llm_base_url: str = ""
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
     stt_base_url: str = ""
@@ -144,7 +145,7 @@ class Settings(BaseSettings):
     def provider_key_present(self, kind: str) -> bool:
         """True when the API key of a provider (`llm`, `stt`, `tts`) is set in the environment."""
         keys = {"llm": self.llm_api_key, "stt": self.stt_api_key, "tts": self.tts_api_key}
-        return bool(keys[kind].get_secret_value())
+        return bool(keys[kind].get_secret_value().strip())
 
 
 class SettingsError(ValueError):
