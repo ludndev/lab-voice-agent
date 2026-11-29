@@ -5,7 +5,14 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DEV_ADMIN_API_KEY = "change-me"
@@ -112,14 +119,14 @@ class Settings(BaseSettings):
         if self.app_env != "prod":
             return self
         problems: list[str] = []
-        admin_key = self.admin_api_key.get_secret_value()
+        admin_key = self.admin_api_key.get_secret_value().strip()
         if admin_key == DEV_ADMIN_API_KEY:
             problems.append("ADMIN_API_KEY must not be the dev default")
         elif len(admin_key) < MIN_ADMIN_API_KEY_LENGTH:
             problems.append(f"ADMIN_API_KEY must be at least {MIN_ADMIN_API_KEY_LENGTH} chars")
-        if self.livekit_api_key == DEV_LIVEKIT_API_KEY:
+        if self.livekit_api_key.strip() == DEV_LIVEKIT_API_KEY:
             problems.append("LIVEKIT_API_KEY must not be the dev default")
-        secret = self.livekit_api_secret.get_secret_value()
+        secret = self.livekit_api_secret.get_secret_value().strip()
         if secret.startswith("devsecret"):
             problems.append("LIVEKIT_API_SECRET must not be the dev default")
         elif len(secret) < MIN_LIVEKIT_SECRET_LENGTH:
@@ -140,6 +147,15 @@ class Settings(BaseSettings):
         return bool(keys[kind].get_secret_value())
 
 
+class SettingsError(ValueError):
+    """Invalid configuration. Lists field names and messages, never the input values."""
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    try:
+        return Settings()
+    except ValidationError as exc:
+        details = exc.errors(include_input=False, include_context=False, include_url=False)
+        lines = [f"{'.'.join(str(p) for p in e['loc']) or 'settings'}: {e['msg']}" for e in details]
+        raise SettingsError("invalid settings: " + "; ".join(lines)) from None

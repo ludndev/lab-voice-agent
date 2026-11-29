@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from voicelab.core.config import DEV_LIVEKIT_API_SECRET, Settings
+from voicelab.core.config import DEV_LIVEKIT_API_SECRET, Settings, SettingsError, get_settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 PROD_OK = {
@@ -68,6 +68,9 @@ def test_prod_accepts_real_values() -> None:
     [
         ({"admin_api_key": "change-me"}, "ADMIN_API_KEY"),
         ({"admin_api_key": "short"}, "ADMIN_API_KEY must be at least 32"),
+        ({"admin_api_key": " change-me "}, "ADMIN_API_KEY"),
+        ({"livekit_api_key": " devkey"}, "LIVEKIT_API_KEY"),
+        ({"livekit_api_secret": "  " + DEV_LIVEKIT_API_SECRET}, "LIVEKIT_API_SECRET"),
         ({"livekit_public_url": "ws://lk.example.com"}, "wss://"),
         ({"livekit_api_key": "devkey"}, "LIVEKIT_API_KEY"),
         ({"livekit_api_secret": DEV_LIVEKIT_API_SECRET}, "LIVEKIT_API_SECRET"),
@@ -135,3 +138,19 @@ def test_unsupported_database_url_scheme() -> None:
     with pytest.raises(ValidationError, match="DATABASE_URL must start with") as info:
         make(database_url="mysql://u:pw-secret-value@h/db")
     assert "pw-secret-value" not in str(info.value)
+
+
+def test_get_settings_raises_sanitized_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setenv("TTS_API_KEY", "tts-secret-value")
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-secret-value")
+    monkeypatch.setenv("ADMIN_API_KEY", "change-me")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(SettingsError, match="ADMIN_API_KEY") as info:
+            get_settings()
+    finally:
+        get_settings.cache_clear()
+    text = str(info.value) + repr(info.value) + repr(info.value.__cause__)
+    assert "secret-value" not in text
+    assert info.value.__suppress_context__

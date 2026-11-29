@@ -5,6 +5,7 @@ from logging.config import fileConfig
 from typing import Any
 
 from alembic import context
+from sqlalchemy import event
 from sqlalchemy.engine import Connection
 
 from voicelab.core.config import get_settings
@@ -49,13 +50,16 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    _configure(connection=connection)
+    is_sqlite = connection.dialect.name == "sqlite"
+    # SQLite DDL is transactional once the driver stops auto-committing (see the engine setup).
+    _configure(connection=connection, **({"transactional_ddl": True} if is_sqlite else {}))
     with context.begin_transaction():
         context.run_migrations()
-    if connection.dialect.name == "sqlite":
-        violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
-        if violations:
-            raise RuntimeError(f"foreign key violations after migration: {len(violations)} rows")
+        if is_sqlite:
+            # Inside the transaction: a violation rolls back schema, data and alembic_version.
+            violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            if violations:
+                raise RuntimeError(f"foreign key violations after migration: {len(violations)}")
 
 
 async def run_async_migrations() -> None:
@@ -63,6 +67,17 @@ async def run_async_migrations() -> None:
     # would silently delete child rows. Foreign keys are checked afterwards instead.
     # https://alembic.sqlalchemy.org/en/latest/batch.html#dealing-with-referencing-foreign-keys
     engine = create_engine(get_url(), foreign_keys=False)
+    if engine.dialect.name == "sqlite":
+        # Documented recipe for transactional DDL with pysqlite/aiosqlite (migration engine only):
+        # https://docs.sqlalchemy.org/en/21/dialects/sqlite.html
+        @event.listens_for(engine.sync_engine, "connect")
+        def _no_driver_autobegin(dbapi_connection: Any, _record: Any) -> None:
+            dbapi_connection.isolation_level = None
+
+        @event.listens_for(engine.sync_engine, "begin")
+        def _emit_begin(conn: Connection) -> None:
+            conn.exec_driver_sql("BEGIN")
+
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
         await connection.commit()

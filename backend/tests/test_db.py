@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
+import pytest
 from alembic import command
 from sqlalchemy import select, text
 
@@ -38,6 +39,29 @@ def upgrade() -> None:
 def downgrade() -> None:
     with op.batch_alter_table("call", recreate="always") as batch_op:
         batch_op.drop_column("extra")
+"""
+
+
+FAILING_MIGRATION = """from alembic import op
+import sqlalchemy as sa
+
+revision = "0002"
+down_revision = "0001"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    with op.batch_alter_table("call", recreate="always") as batch_op:
+        batch_op.add_column(sa.Column("extra", sa.String(8), nullable=True))
+    op.execute(
+        "INSERT INTO call_event (id, call_id, type, payload, at)"
+        " VALUES ('orphan', 'missing', 't', '{}', '2026-01-01 00:00:00')"
+    )
+
+
+def downgrade() -> None:
+    pass
 """
 
 
@@ -112,6 +136,25 @@ def test_batch_recreate_keeps_child_rows(tmp_path: Path) -> None:
     assert counts() == [1, 1, 1, 1]
     command.downgrade(config, "0001")
     assert counts() == [1, 1, 1, 1]
+
+
+def test_failed_foreign_key_check_rolls_everything_back(tmp_path: Path) -> None:
+    scripts = tmp_path / "alembic"
+    shutil.copytree(BACKEND_DIR / "alembic", scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    (scripts / "versions" / "0002_bad.py").write_text(FAILING_MIGRATION)
+    db = tmp_path / "f.db"
+    config = alembic_config(sqlite_url(db))
+    config.set_main_option("script_location", str(scripts))
+    command.upgrade(config, "0001")
+    with pytest.raises(RuntimeError, match="foreign key violations"):
+        command.upgrade(config, "0002")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [("0001",)]
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(call)")]
+        assert "extra" not in columns
+        assert conn.execute("SELECT count(*) FROM call_event").fetchone()[0] == 0
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        assert not any(n.startswith("_alembic_tmp") for n in names)
 
 
 def test_run_migrations_leaves_app_logging_untouched(tmp_path: Path) -> None:

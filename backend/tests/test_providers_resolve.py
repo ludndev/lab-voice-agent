@@ -27,3 +27,9 @@ def test_env_change_is_honoured_and_missing_row_works() -> None:
 
 def test_voice_only_for_tts() -> None:
     assert resolve_provider("llm", None, settings(tts_voice="alloy")).voice is None
+
+
+def test_blank_values_fall_back_to_env_and_to_none() -> None:
+    row = ProviderConfig(kind="tts", preset="custom", base_url="  ", model="", voice="\t")
+    r = resolve_provider("tts", row, settings(tts_base_url="https://t", tts_model="  "))
+    assert (r.base_url, r.model, r.voice) == ("https://t", None, None)
