@@ -34,13 +34,13 @@ La bibliothèque `scalar-fastapi` charge par défaut `https://cdn.jsdelivr.net/n
 - fichier `dist/browser/standalone.js`, identique octet pour octet à celui du paquet npm ;
 - attribut `integrity="sha384-..."` et `crossorigin="anonymous"` (SRI) ajoutés par `voicelab/api/docs.py` ; la bibliothèque ne sait pas les produire, le code remplace donc la balise `<script>` et échoue bruyamment si le balisage de la bibliothèque change ;
 - favicon en `data:` (le défaut chargerait une image d'un hôte tiers) et télémétrie Scalar désactivée ;
-- polices Scalar désactivées (`with_default_fonts=False`, polices système à la place : les polices de `fonts.scalar.com` seraient chargées sans SRI), agent IA Scalar désactivé (`agent` avec `disabled`) et barre « Developer Tools » masquée (`show_developer_tools="never"`) : sur `localhost` ils contactent par défaut les serveurs de Scalar.
+- polices Scalar désactivées (`with_default_fonts=False`, polices système à la place : les polices de `fonts.scalar.com` seraient chargées sans SRI), agent IA Scalar désactivé (`agent` avec `disabled`) et barre « Developer Tools » masquée (`show_developer_tools="never"`) : sur `localhost` ils peuvent contacter les serveurs de Scalar à l'usage (aucune requête à l'ouverture de la page).
 
 ### Ce que la page charge
 
 Mesuré dans Chromium headless : `GET /scalar`, `GET /openapi.json` (même origine) et le script épinglé sur `cdn.jsdelivr.net`. Aucune autre requête : ni polices, ni image, ni télémétrie, ni proxy Scalar, ni envoi du schéma à un tiers. Les tests vérifient les options de configuration et que les seuls hôtes cités dans la page sont jsDelivr (script) et `www.w3.org` (espace de noms du favicon inline).
 
-Mettre à jour : choisir une version publiée depuis plus de deux semaines, télécharger `standalone.js`, comparer avec le paquet npm, recalculer `openssl dgst -sha384 -binary standalone.js | openssl base64 -A`, puis modifier `SCALAR_VERSION` et `SCALAR_SRI` ensemble.
+Mettre à jour : choisir une version publiée depuis plus de deux semaines, télécharger `standalone.js`, comparer avec le paquet npm, recalculer `openssl dgst -sha384 -binary standalone.js | openssl base64 -A`, puis modifier `SCALAR_VERSION` et `SCALAR_SRI` ensemble. Revérifier aussi `with_default_fonts` : scalar-fastapi 1.12.0 le documente comme obsolète et sans effet, mais Scalar 1.78.1 l'applique encore (un test l'exige) ; si une version plus récente l'ignore, retirer l'option et le test en vérifiant qu'aucune police n'est chargée depuis un hôte tiers.
 
 L'application n'envoie aucun en-tête `Content-Security-Policy` (ni autre en-tête de sécurité) : rien ne bloque donc le script externe ni les scripts en ligne de Scalar. Si une politique CSP est ajoutée plus tard (reverse proxy compris), elle devra autoriser `cdn.jsdelivr.net` en `script-src` et les scripts en ligne de la page, ou servir le fichier épinglé depuis l'API.
 
@@ -60,9 +60,9 @@ Le script construit l'application avec des réglages fixés dans le code (aucun 
 
 ### Ordre d'enregistrement (montage `StaticFiles`)
 
-Le montage `StaticFiles` de l'admin (T-035, `main.mount_static`) attrape tous les chemins : il doit être enregistré **après** les routeurs, sinon il masque `/scalar` et `/openapi.json`. `create_app` le fait déjà dans cet ordre ; ne jamais le déplacer avant la boucle `include_router`.
+Le montage `StaticFiles` de l'admin (T-035, `main.mount_static`) attrapera tous les chemins : il devra être enregistré **après** les routeurs, sinon il masquera `/scalar` et `/openapi.json`. Aujourd'hui `mount_static` est un crochet vide ; `create_app` l'appelle déjà après la boucle `include_router` : T-035 ne devra pas le déplacer avant.
 
-Les routes publiques (`/healthz`, `/readyz`) déclarent `security: []` dans le schéma : Scalar et les clients générés n'y envoient pas la clé Bearer.
+Les routes publiques (`/healthz`, `/readyz`) déclarent `security: []` dans le schéma : Les clients générés et le document OpenAPI en tiennent compte (pas de clé Bearer). Scalar, lui, ne le respecte pas tant que `preferredSecurityScheme` est défini : son bouton « Test Request » envoie la clé Bearer saisie même sur ces routes. La clé n'atteint que l'origine de l'API, aucun tiers ; mais une future route publique (join, webhook LiveKit) ne doit pas compter sur Scalar pour omettre la clé.
 
 ### Fichier à conflits
 

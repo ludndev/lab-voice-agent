@@ -111,7 +111,8 @@ def test_v1_operations_declare_bearer_and_problem_responses(schema: dict[str, An
 
 
 def test_public_operations_declare_empty_security(schema: dict[str, Any]) -> None:
-    # Explicit `security: []` (not a missing key) so clients never send the Bearer key there.
+    # Explicit `security: []` (not a missing key): honoured by generated clients and the
+    # document. Scalar with `preferredSecurityScheme` still sends the key there (same origin).
     public = {p for _, p, o in operations(schema) if o.get("security") == []}
     assert public == {"/healthz", "/readyz"}
     assert all("security" in o for _, _, o in operations(schema))

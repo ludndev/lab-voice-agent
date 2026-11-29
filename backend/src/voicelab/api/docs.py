@@ -35,7 +35,9 @@ async def scalar(request: Request) -> HTMLResponse:
         authentication={"preferredSecurityScheme": bearer_scheme.scheme_name},
         telemetry=False,
         # No third-party traffic: no Scalar fonts (system fonts instead), no AI agent, no
-        # developer tools bar (both talk to Scalar servers on localhost by default).
+        # developer tools bar (both may talk to Scalar servers on localhost when used).
+        # scalar-fastapi 1.12.0 documents with_default_fonts as deprecated/no effect, but Scalar
+        # 1.78.1 still honours it and a test asserts it: re-check when bumping SCALAR_VERSION.
         with_default_fonts=False,
         agent=AgentScalarConfig(disabled=True),
         show_developer_tools="never",
