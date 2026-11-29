@@ -16,3 +16,7 @@ Tests without audio (tools, prompt, session end) using LiveKit testing utilities
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes
+- The dispatch metadata carries `reason` (user-provided text, sanitised but still untrusted). Pass it to the model as quoted user data (for example a clearly delimited user message), never concatenated into the system prompt (prompt-injection mitigation).
+- The agent is dispatched at call creation and joins at once, so the room is never empty and LiveKit's `empty_timeout` never closes it. The worker must therefore leave the room (end its session) when no human joins within about 60 s, and at `max_duration_s`. The API sweep also reconciles `call-*` rooms of terminal or unknown calls, but only at startup.

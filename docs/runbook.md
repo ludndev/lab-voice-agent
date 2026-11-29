@@ -13,6 +13,7 @@ curl http://localhost:7880/   # répond "OK" quand le serveur est prêt
 - Fichiers : `deploy/docker-compose.yml` (service `livekit` seul pour l'instant, image `livekit/livekit-server` épinglée) et `deploy/livekit.yaml`.
 - La clé et le secret de l'API ne sont pas dans le fichier de configuration : le compose les transmet au serveur via `LIVEKIT_KEYS`, construit depuis `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET` de `.env`. Changez les valeurs par défaut avant toute exposition publique.
 - `LIVEKIT_NODE_IP` (optionnel, `127.0.0.1` par défaut) est l'adresse annoncée aux navigateurs pour le média WebRTC. Mettez l'IP LAN ou publique de la machine si le navigateur n'est pas sur la même machine.
+- `deploy/livekit.yaml` désactive la création automatique de rooms (`room.auto_create: false`) : l'API crée chaque room avant le dispatch de l'agent. Pour un essai manuel avec `scripts/dev_token.py`, ajouter `--create-room` (voir [livekit-integration.md](livekit-integration.md)).
 - Arrêt : `docker compose -f deploy/docker-compose.yml --env-file .env down`.
 
 ## Pourquoi le HTTPS public est obligatoire

@@ -140,3 +140,62 @@ def test_html_ignores_events_of_stale_rooms() -> None:
     assert "if (r !== room) return;" in handler
     assert "await r.disconnect()" in join
     assert "if (r === room) resetUi();" in join
+
+
+def test_create_room_flag_creates_the_room_with_api_options(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from livekit_fakes import FakeLiveKit
+
+    fake = FakeLiveKit()
+    seen: list[tuple[str, str, str]] = []
+
+    def factory(url: str, key: str, secret: str) -> FakeLiveKit:
+        seen.append((url, key, secret))
+        return fake
+
+    env = {"LIVEKIT_API_KEY": "devkey", "LIVEKIT_API_SECRET": SECRET}
+    argv = ["room1", "bob", "--create-room"]
+    assert dev_token.run(argv, env, client_factory=factory) == 0
+    assert dev_token.run(argv, env, client_factory=factory) == 0  # idempotent
+    assert seen[0] == ("ws://localhost:7880", "devkey", SECRET)
+    assert fake.rooms == {
+        "room1": {"empty_timeout": 120, "departure_timeout": 10, "max_participants": 1}
+    }
+    assert fake.closed
+    out = capsys.readouterr()
+    assert SECRET not in out.out + out.err
+    assert "room room1 ready" in out.err
+
+
+def test_create_room_flag_uses_api_url_and_reports_failure(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from livekit_fakes import FakeLiveKit
+    from voicelab.core.services.livekit import LiveKitError
+
+    fake = FakeLiveKit()
+    fake.fail["create_room"] = LiveKitError("create_room", code="unavailable", status=503)
+    urls: list[str] = []
+
+    def factory(url: str, key: str, secret: str) -> FakeLiveKit:
+        urls.append(url)
+        return fake
+
+    env = {"LIVEKIT_API_KEY": "devkey", "LIVEKIT_API_SECRET": SECRET}
+    argv = ["room1", "bob", "--create-room", "--api-url", "ws://lk.test:7880"]
+    assert dev_token.run(argv, env, client_factory=factory) == 1
+    assert urls == ["ws://lk.test:7880"]
+    err = capsys.readouterr().err
+    assert "unavailable" in err and SECRET not in err
+    assert fake.closed
+
+
+def test_without_the_flag_no_room_is_created() -> None:
+    from livekit_fakes import FakeLiveKit
+
+    def factory(url: str, key: str, secret: str) -> FakeLiveKit:
+        raise AssertionError("must not be called")
+
+    env = {"LIVEKIT_API_KEY": "devkey", "LIVEKIT_API_SECRET": SECRET}
+    assert dev_token.run(["room1", "bob"], env, client_factory=factory) == 0

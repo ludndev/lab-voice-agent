@@ -11,13 +11,23 @@ The secret is never printed.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import timedelta
 from urllib.parse import urlencode
 
 from livekit import api
+
+from voicelab.core.services.livekit import (
+    ROOM_DEPARTURE_TIMEOUT_S,
+    ROOM_EMPTY_TIMEOUT_S,
+    ROOM_MAX_PARTICIPANTS,
+    LiveKitClient,
+    LiveKitError,
+    RealLiveKitClient,
+)
 
 DEFAULT_TTL_SECONDS = 600
 DEFAULT_PAGE_BASE_URL = "http://localhost:8080"
@@ -53,12 +63,49 @@ def build_page_url(page_base_url: str, livekit_url: str, token: str) -> str:
     return f"{page_base_url.rstrip('/')}/#{fragment}"
 
 
-def run(argv: list[str], env: Mapping[str, str]) -> int:
+DEFAULT_API_URL = "ws://localhost:7880"
+ClientFactory = Callable[[str, str, str], LiveKitClient]
+
+
+def _real_client(url: str, key: str, secret: str) -> LiveKitClient:
+    return RealLiveKitClient(url, key, secret)
+
+
+async def _create_room(client: LiveKitClient, room: str) -> None:
+    """Create `room` with the same options as the API (idempotent: an existing room is kept).
+    The server runs with `room.auto_create: false`, so a room must exist before anyone joins."""
+    try:
+        await client.create_room(
+            name=room,
+            empty_timeout=ROOM_EMPTY_TIMEOUT_S,
+            departure_timeout=ROOM_DEPARTURE_TIMEOUT_S,
+            max_participants=ROOM_MAX_PARTICIPANTS,
+        )
+    finally:
+        await client.aclose()
+
+
+def run(
+    argv: list[str],
+    env: Mapping[str, str],
+    client_factory: ClientFactory = _real_client,
+) -> int:
     parser = argparse.ArgumentParser(description="Mint a short-lived LiveKit token")
     parser.add_argument("room")
     parser.add_argument("identity")
     parser.add_argument(
         "--ttl", type=int, default=DEFAULT_TTL_SECONDS, help="seconds (default 600)"
+    )
+    parser.add_argument(
+        "--create-room",
+        action="store_true",
+        help="create the room first through the LiveKit API (the server has auto_create off)",
+    )
+    parser.add_argument(
+        "--api-url",
+        default=None,
+        help=f"LiveKit server URL for --create-room (default LIVEKIT_API_URL or {DEFAULT_API_URL};"
+        " the .env LIVEKIT_URL is the Docker-internal address)",
     )
     args = parser.parse_args(argv)
     try:
@@ -72,6 +119,19 @@ def run(argv: list[str], env: Mapping[str, str]) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.create_room:
+        url = args.api_url or env.get("LIVEKIT_API_URL", DEFAULT_API_URL)
+        try:
+            asyncio.run(
+                _create_room(
+                    client_factory(url, env["LIVEKIT_API_KEY"], env["LIVEKIT_API_SECRET"]),
+                    args.room,
+                )
+            )
+        except LiveKitError as exc:
+            print(f"error: could not create the room ({exc.code})", file=sys.stderr)
+            return 1
+        print(f"room {args.room} ready", file=sys.stderr)
     print(token)
     public_url = env.get("LIVEKIT_PUBLIC_URL", "")
     if public_url:

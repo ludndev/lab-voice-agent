@@ -242,6 +242,21 @@ class RoomManager(Protocol):
     async def dispatch_agent(self, room_name: str, call_id: str) -> None: ...
 
 
+class LifecyclePort(Protocol):
+    """What `CallService` needs from `lifecycle.CallLifecycle` (kept here to avoid an import
+    cycle): finish a call and run its side effects (room delete, channel end)."""
+
+    async def finish_call(
+        self,
+        call_id: str,
+        to: CallStatus,
+        *,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        background: bool = False,
+    ) -> bool: ...
+
+
 class NoopRoomManager:
     async def create_room(self, room_name: str) -> None:
         return None
@@ -266,12 +281,16 @@ class CallService:
         settings: Settings,
         *,
         rooms: RoomManager | None = None,
+        lifecycle: LifecyclePort | None = None,
         clock: Clock = utcnow,
     ) -> None:
         self._sessions = session_factory
         self._channels = channels
         self._settings = settings
         self._rooms: RoomManager = rooms or NoopRoomManager()
+        # When set, rejection and failure go through the lifecycle (one path: room delete AND
+        # channel end). Otherwise the service only deletes the room itself.
+        self._lifecycle = lifecycle
         self._clock = clock
 
     def is_user_allowed(self, *, channel: str, user_id: str) -> bool:
@@ -328,9 +347,13 @@ class CallService:
 
         try:
             await self._rooms.create_room(room_name)
-            await self._rooms.dispatch_agent(room_name, call_id)
         except Exception as exc:
             await self._fail(call_id, "room", exc)
+            raise RoomFailed() from None
+        try:
+            await self._rooms.dispatch_agent(room_name, call_id)
+        except Exception as exc:
+            await self._fail(call_id, "dispatch", exc)
             raise RoomFailed() from None
 
         join_url = build_join_url(self._settings.public_base_url, call_id, key)
@@ -366,7 +389,7 @@ class CallService:
     async def mark_rejected(self, *, channel_call_id: str, user_id: str | None) -> None:
         """ringing -> rejected. Idempotent: an unknown id, a terminal call or a call that is no
         longer ringing is a no-op. A `user_id` that is not the call's recipient is ignored."""
-        async with self._sessions() as session, session.begin():
+        async with self._sessions() as session:
             row = (
                 await session.execute(
                     select(Call.id, Call.channel_user_id, Call.room_name)
@@ -378,11 +401,22 @@ class CallService:
                     .limit(1)
                 )
             ).first()
-            if row is None:
-                return
-            if user_id is not None and user_id != row.channel_user_id:
-                log.warning("reject_ignored_wrong_user", call_id=row.id)
-                return
+        if row is None:
+            return
+        if user_id is not None and user_id != row.channel_user_id:
+            log.warning("reject_ignored_wrong_user", call_id=row.id)
+            return
+        if self._lifecycle is not None:
+            # One path: transition, then room delete and channel end in the background.
+            await self._lifecycle.finish_call(
+                row.id,
+                CallStatus.REJECTED,
+                event_type="call.rejected",
+                payload={"by": user_id},
+                background=True,
+            )
+            return
+        async with self._sessions() as session, session.begin():
             try:
                 applied = await transition(
                     session,
@@ -400,6 +434,17 @@ class CallService:
 
     async def _fail(self, call_id: str, stage: str, exc: BaseException) -> None:
         """Mark the call failed with an explicit event. Only the exception class is recorded."""
+        payload = {"stage": stage, "error": type(exc).__name__}
+        if self._lifecycle is not None:
+            # No channel call exists yet at these stages: only the room is cleaned.
+            await self._lifecycle.finish_call(
+                call_id,
+                CallStatus.FAILED,
+                event_type="call.failed",
+                payload=payload,
+                background=True,
+            )
+            return
         async with self._sessions() as session, session.begin():
             with contextlib.suppress(InvalidTransition):
                 await transition(
@@ -407,7 +452,7 @@ class CallService:
                     call_id,
                     CallStatus.FAILED,
                     event_type="call.failed",
-                    payload={"stage": stage, "error": type(exc).__name__},
+                    payload=payload,
                     now=self._clock(),
                 )
         await self._delete_room(f"call-{call_id}", call_id)

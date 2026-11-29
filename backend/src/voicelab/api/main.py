@@ -21,16 +21,22 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from voicelab.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
 from voicelab.api.middleware import RequestLogMiddleware
 from voicelab.api.registry import ROUTERS
 from voicelab.api.static import mount_static
+from voicelab.channels.web import register_web_channel
+from voicelab.core.channels import ChannelRegistry
 from voicelab.core.config import Settings, get_settings
 from voicelab.core.db import create_engine, create_session_factory
 from voicelab.core.logs import configure_logging
 from voicelab.core.migrations import run_migrations
+from voicelab.core.models import utcnow
 from voicelab.core.seed import seed_defaults
+from voicelab.core.services.lifecycle import CallLifecycle, sweep_stale_calls
+from voicelab.core.services.livekit import LiveKitRoomManager, RealLiveKitClient
 
 API_VERSION = "0.1.0"
 API_DESCRIPTION = (
@@ -40,6 +46,7 @@ API_DESCRIPTION = (
 )
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type"]
+SWEEP_TIMEOUT_S = 30.0
 
 log = structlog.get_logger("voicelab.api")
 
@@ -71,6 +78,18 @@ def _use_problem_media_type(app: FastAPI) -> None:
     app.openapi = openapi  # type: ignore[method-assign]
 
 
+async def _startup_sweep(
+    session_factory: async_sessionmaker[AsyncSession],
+    lifecycle: CallLifecycle,
+    rooms: LiveKitRoomManager,
+) -> None:
+    try:
+        async with asyncio.timeout(SWEEP_TIMEOUT_S):
+            await sweep_stale_calls(session_factory, lifecycle, utcnow(), rooms=rooms)
+    except Exception as exc:  # the sweep never takes the API down
+        log.warning("startup_sweep_failed", error=type(exc).__name__)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     if "*" in settings.cors_origins:
@@ -87,10 +106,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await seed_defaults(session)
         app.state.engine = engine
         app.state.session_factory = session_factory
+
+        # LiveKit rooms, call lifecycle and startup sweep. Built here (not in create_app) so the
+        # OpenAPI export and tests that never start the lifespan stay free of network and DB.
+        rooms: LiveKitRoomManager | None = None
+        lifecycle: CallLifecycle | None = None
+        sweep_task: asyncio.Task[None] | None = None
+        if settings.livekit_url and settings.livekit_api_key:
+            rooms = LiveKitRoomManager(
+                RealLiveKitClient(
+                    settings.livekit_url,
+                    settings.livekit_api_key,
+                    settings.livekit_api_secret.get_secret_value(),
+                ),
+                session_factory,
+                settings,
+            )
+            channels: ChannelRegistry | None = getattr(app.state, "channels", None)
+            if channels is None:
+                channels = ChannelRegistry(settings.app_env)
+                register_web_channel(channels)
+                app.state.channels = channels
+            lifecycle = CallLifecycle(session_factory, channels, rooms)
+            app.state.rooms = rooms
+            app.state.lifecycle = lifecycle
+            # Not awaited: a hung LiveKit must not delay the startup (the DB transitions are
+            # fast; the slow side effects run in the lifecycle's own background tasks).
+            sweep_task = asyncio.create_task(
+                _startup_sweep(session_factory, lifecycle, rooms), name="startup-sweep"
+            )
+            app.state.sweep_task = sweep_task
         log.info("api_started", app_env=settings.app_env)
         try:
             yield
         finally:
+            if sweep_task is not None:
+                sweep_task.cancel()
+                await asyncio.gather(sweep_task, return_exceptions=True)
+            if lifecycle is not None:
+                await lifecycle.shutdown()
+            if rooms is not None:
+                await rooms.aclose()
             await engine.dispose()
             log.info("api_stopped")
 

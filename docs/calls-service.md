@@ -1,6 +1,6 @@
 # Service d'appels : machine à états, clés de join, registre des canaux
 
-Ce document décrit `voicelab.core.services.calls`, `voicelab.core.channels`, `voicelab.core.errors` et le canal de développement `voicelab.channels.web` (ticket T-030). Aucune route HTTP ici (T-031) et aucun appel LiveKit (T-039). Les règles générales sont dans [architecture.md](architecture.md).
+Ce document décrit `voicelab.core.services.calls`, `voicelab.core.channels`, `voicelab.core.errors` et le canal de développement `voicelab.channels.web` (ticket T-030). Aucune route HTTP ici (T-031) ; l'intégration LiveKit (T-039) est dans [livekit-integration.md](livekit-integration.md). Les règles générales sont dans [architecture.md](architecture.md).
 
 ## Règles de transaction
 
@@ -43,7 +43,7 @@ Les instructions compare-and-set doivent être la **première** instruction de l
 
 1. Canal inconnu : `UnknownChannel`. Utilisateur non autorisé (ou identifiant vide ou de plus de 64 caractères) : `UserNotAllowed`.
 2. Première transaction : `Call` en `ringing` (id ULID, `room_name = call-<id>`), clé de join, événement `call.created` (sans clé ni `join_url`).
-3. `RoomManager.create_room` puis `dispatch_agent`. Par défaut `NoopRoomManager` ; T-039 fournit l'implémentation LiveKit. Une erreur marque l'appel `failed` (événement `call.failed`, `stage: room`) et lève `RoomFailed`.
+3. `RoomManager.create_room` puis `dispatch_agent`. Par défaut `NoopRoomManager` ; T-039 fournit l'implémentation LiveKit (`LiveKitRoomManager`) ; `CallLifecycle` porte la suppression de la room et la fin de l'appel côté canal. Une erreur marque l'appel `failed` (événement `call.failed`, `stage: room`) et lève `RoomFailed`.
 4. `join_url = <PUBLIC_BASE_URL>/join/?id=<id>&k=<clé>` (paramètres encodés par `urlencode`), puis `Channel.register_call` (une seule tentative, délai de 10 s : les nouvelles tentatives sont l'affaire de l'adaptateur). Échec ou délai dépassé : l'appel passe `failed` (événement `call.failed`, `stage: register_call`, seul le **nom** de la classe d'exception est enregistré), la room est supprimée au mieux, et `ChannelFailed` est levée.
 5. Seconde transaction : `channel_call_id` est enregistré (`None` accepté : mode bouton de secours, événement `channel.fallback_mode`, sinon `channel.registered`).
 6. Retourne `StartedCall`. La carte n'est pas postée ici : c'est le rôle de l'appelant.
@@ -75,6 +75,7 @@ Le `join_url` n'est jamais journalisé ni stocké ; les logs ne contiennent que 
 | `ChannelFailed` | `channel_failed` |
 | `CallNotFound` (ajout) | `call_not_found` |
 | `RoomFailed` (ajout) | `room_failed` |
+| `DispatchFailed` (T-039) | `dispatch_failed` |
 
 ## Tests
 
