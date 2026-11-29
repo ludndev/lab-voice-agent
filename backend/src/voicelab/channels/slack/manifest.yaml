@@ -1,0 +1,34 @@
+# Slack app manifest (YAML). Create the app from it: api.slack.com/apps > Create New App > From a manifest.
+# Reference: https://docs.slack.dev/reference/app-manifest
+display_information:
+  name: Voicelab
+  description: Agent vocal appelable depuis Slack
+  background_color: "#1f2937"
+
+features:
+  bot_user:
+    display_name: Voicelab
+    always_online: true
+  slash_commands:
+    - command: /callme
+      description: Appeler l'agent vocal
+      usage_hint: "[motif]"
+      should_escape: false
+
+oauth_config:
+  scopes:
+    bot:
+      - calls:read # calls.info
+      - calls:write # calls.add / update / end / participants.add / participants.remove
+      - commands # slash command /callme
+      - chat:write # chat.postMessage (call block, DM)
+      - im:write # conversations.open (appel sortant sans slash command)
+      - users:read # recherche d'utilisateurs (adaptateur, T-040)
+
+settings:
+  event_subscriptions:
+    bot_events:
+      - call_rejected
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
