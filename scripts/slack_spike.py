@@ -6,7 +6,8 @@ One process, one Socket Mode connection (slack-bolt async). Run it with `make sl
   --dm U123 --from U456     app-initiated call, no slash command (Q4); U123 is invited,
                             U456 is created_by (use two different accounts for Q3/Q5)
   --dm U123 --from U456 --listen   same, then keep listening (call_rejected, Q5)
-  --end R0123               end a call left active (calls.end)
+  --end R0123               end a call left active (calls.end); needs only SLACK_BOT_TOKEN
+  --no-users                omit `users` from calls.add (Q3 retry: invitee not pre-registered)
 
 Environment: SLACK_BOT_TOKEN (xoxb-), SLACK_APP_TOKEN (xapp-), PUBLIC_BASE_URL;
 optional SPIKE_INVITEE_ID (/callme invitee) and SPIKE_CALLER_ID (--from).
@@ -57,6 +58,9 @@ class SpikeConfig:
     invitee_id: str | None = None
     # Slack user recorded as `created_by` for --dm (must differ from the invitee for Q3/Q5).
     caller_id: str | None = None
+    # When False, calls.add is sent without `users` (Q3 retry: registering the invitee as a
+    # participant may suppress the ring/notification).
+    send_users: bool = True
 
     @classmethod
     def from_env(cls, results_path: Path | None = None) -> SpikeConfig:
@@ -166,14 +170,16 @@ async def register_call(
     """
     external_id = uuid.uuid4().hex
     join_url = build_join_url(config, external_id)
-    users = [{"slack_id": invitee_id}]
-    resp = await client.calls_add(
-        external_unique_id=external_id,
-        join_url=join_url,
-        title=make_title(reason),
-        created_by=created_by,
-        users=users,
-    )
+    users = [{"slack_id": invitee_id}] if config.send_users else None
+    add_kwargs: dict[str, Any] = {
+        "external_unique_id": external_id,
+        "join_url": join_url,
+        "title": make_title(reason),
+        "created_by": created_by,
+    }
+    if users is not None:
+        add_kwargs["users"] = users
+    resp = await client.calls_add(**add_kwargs)
     call = payload(resp)["call"]
     call_id = str(call["id"])
     report.created_call_ids.append(call_id)
@@ -192,6 +198,7 @@ async def register_call(
         step="calls.add",
         call_id=call_id,
         users=users,
+        users_variant="with_users" if config.send_users else "no_users",
         created_by=created_by,
         caller_is_invitee=caller_is_invitee,
     )
@@ -385,11 +392,20 @@ def resolve_caller(args: argparse.Namespace, config: SpikeConfig) -> str | None:
 
 
 async def run(args: argparse.Namespace) -> int:
-    from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
-
     bot_token = os.environ.get("SLACK_BOT_TOKEN", "")
     app_token = os.environ.get("SLACK_APP_TOKEN", "")
-    one_shot = bool(args.end) or (bool(args.dm) and not args.listen)
+
+    if args.end:
+        # Only needs the bot token: handled before loading the full config (PUBLIC_BASE_URL).
+        if not bot_token.startswith("xoxb-"):
+            print("SLACK_BOT_TOKEN (xoxb-...) is required", file=sys.stderr)
+            return 2
+        client = AsyncWebClient(token=bot_token)
+        ended = await end_call(client, args.end)
+        print(f"calls.end {args.end}: {'ended' if ended else 'failed'}")
+        return 0 if ended else 1
+
+    one_shot = bool(args.dm) and not args.listen
     if not bot_token.startswith("xoxb-") or (not one_shot and not app_token.startswith("xapp-")):
         print(
             "SLACK_BOT_TOKEN (xoxb-...) is required, plus SLACK_APP_TOKEN (xapp-...) to listen",
@@ -397,13 +413,10 @@ async def run(args: argparse.Namespace) -> int:
         )
         return 2
     config = SpikeConfig.from_env(Path(args.results) if args.results else None)
+    config.send_users = not args.no_users
     report = SpikeReport(path=config.results_path)
+    report.meta["users_variant"] = "with_users" if config.send_users else "no_users"
     app = build_app(config, report, bot_token)
-
-    if args.end:
-        ended = await end_call(app.client, args.end)
-        print(f"calls.end {args.end}: {'ended' if ended else 'failed'}")
-        return 0 if ended else 1
 
     caller = resolve_caller(args, config)
     if args.dm and not caller:
@@ -427,28 +440,55 @@ async def run(args: argparse.Namespace) -> int:
             )
         return 0 if ok else 1
 
-    # Single process, single Socket Mode connection.
-    handler = AsyncSocketModeHandler(app, app_token)
-    await handler.connect_async()
-    print("Connected (Socket Mode). Try /callme in Slack. Ctrl+C to stop and write the report.")
-    if args.dm:
-        await start_dm_call(app.client, config, report, args.dm, caller or "", args.reason)
+    return await listen(app, app_token, config, report, args, caller)
 
+
+async def listen(
+    app: Any,
+    app_token: str,
+    config: SpikeConfig,
+    report: SpikeReport,
+    args: argparse.Namespace,
+    caller: str | None,
+    handler_factory: Callable[[Any, str], Any] | None = None,
+) -> int:
+    """Single process, single Socket Mode connection.
+
+    Signal handlers are installed before connecting, and startup is wrapped in try/finally so
+    that calls created so far are ended even if connecting or the optional DM call fails.
+    """
+    if handler_factory is None:
+        from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
+
+        handler_factory = AsyncSocketModeHandler
+    handler = handler_factory(app, app_token)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
-    await stop.wait()
-    await handler.close_async()
-    await end_created_calls(app.client, report)
-    report.write()
+    connected = False
+    try:
+        await handler.connect_async()
+        connected = True
+        print("Connected (Socket Mode). Try /callme in Slack. Ctrl+C to stop and write the report.")
+        if args.dm:
+            await start_dm_call(app.client, config, report, args.dm, caller or "", args.reason)
+        await stop.wait()
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+        if connected:
+            await handler.close_async()
+        await end_created_calls(app.client, report)
+        report.write()
     print(f"Report written to {config.results_path}")
     return 0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Slack Calls API spike (Phase 0)")
-    p.add_argument("--dm", metavar="USER_ID", help="app-initiated call to this invitee (Q4)")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--dm", metavar="USER_ID", help="app-initiated call to this invitee (Q4)")
     p.add_argument(
         "--from",
         dest="caller",
@@ -459,9 +499,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--listen", action="store_true", help="with --dm: keep running to receive call_rejected"
     )
-    p.add_argument("--end", metavar="CALL_ID", help="end a call (calls.end) and exit")
+    mode.add_argument("--end", metavar="CALL_ID", help="end a call (calls.end) and exit")
+    p.add_argument(
+        "--no-users",
+        action="store_true",
+        help="do not send `users` to calls.add (Q3 retry if the invitee got no notification)",
+    )
     p.add_argument("--results", help="where to write the JSON report")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.end and args.listen:
+        p.error("--end cannot be combined with --listen")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
