@@ -1,0 +1,18 @@
+# T-020 — Settings (pydantic-settings), async SQLAlchemy, Alembic migrations, seed defaults
+
+- **Milestone:** M2 · Phase 1 — Foundation
+- **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
+- **Depends on:** T-003
+- **Branch:** `feat/t-020-config-db-alembic`
+- **Status:** todo
+
+## Scope
+core/config.py with all env vars of the prompt, core/db.py (SQLite default, Postgres via DATABASE_URL), initial migration, seed of agent_profile and provider_config.
+
+## Acceptance
+Migration up/down tested on SQLite; settings tests; no secret in logs.
+
+## Definition of done
+- Tests written and passing; `make check` green.
+- Official docs read before coding and URLs noted in `docs/`.
+- PR merged only after the adversarial review loop returns APPROVE.

@@ -1,0 +1,18 @@
+# T-040 — Slack adapter implementing Channel (Bolt async, Socket Mode, HTTP option)
+
+- **Milestone:** M4 · Phase 3 — Slack complete
+- **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
+- **Depends on:** T-012, T-031
+- **Branch:** `feat/t-040-slack-adapter`
+- **Status:** todo
+
+## Scope
+channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search.
+
+## Acceptance
+WebClient mocked; fixtures for payloads; no network in tests.
+
+## Definition of done
+- Tests written and passing; `make check` green.
+- Official docs read before coding and URLs noted in `docs/`.
+- PR merged only after the adversarial review loop returns APPROVE.

@@ -1,0 +1,18 @@
+# T-033 — LiveKit agent worker: AgentSession, tools, greeting, session end
+
+- **Milestone:** M3 · Phase 2 — Voice without Slack
+- **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
+- **Depends on:** T-032
+- **Branch:** `feat/t-033-agent-worker`
+- **Status:** todo
+
+## Scope
+agent/worker.py (name voice-agent, explicit dispatch), end_call + get_current_time tools, French greeting with reason, interruptions, 10s-after-last-human end, max_duration warning. Read current livekit-agents docs; no code from memory.
+
+## Acceptance
+Tests without audio (tools, prompt, session end) using LiveKit testing utilities if documented.
+
+## Definition of done
+- Tests written and passing; `make check` green.
+- Official docs read before coding and URLs noted in `docs/`.
+- PR merged only after the adversarial review loop returns APPROVE.
