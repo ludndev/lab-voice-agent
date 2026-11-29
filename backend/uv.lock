@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -1853,7 +1853,7 @@ requires-dist = [
     { name = "scalar-fastapi", specifier = ">=1.12,<2" },
     { name = "slack-bolt", specifier = ">=1.30,<2" },
     { name = "slack-sdk", specifier = ">=3.48,<4" },
-    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1,<2.2" },
+    { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<2.2" },
     { name = "structlog", specifier = ">=26.1,<27" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55,<0.56" },
 ]
