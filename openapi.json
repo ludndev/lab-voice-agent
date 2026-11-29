@@ -588,6 +588,18 @@
               }
             ],
             "title": "Voice"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the effective configuration looks wrong (for example the local preset overridden by a non-local LLM_BASE_URL from the environment).",
+            "title": "Warning"
           }
         },
         "required": [
