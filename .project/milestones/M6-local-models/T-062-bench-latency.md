@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Measure LLM first token, STT time, TTS first byte for cloud vs local; Markdown table output.
+Owns `make bench`. Measure LLM first token, STT time, TTS first byte for cloud vs local; Markdown table output.
 
 ## Acceptance
 Script runs against mock servers in tests.

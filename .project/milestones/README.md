@@ -9,5 +9,5 @@
 | [M4 · Phase 3 — Slack complete](milestones/M4-slack-full/README.md) | /callme, outbound calls, events, participant sync, allowlist. | 4 |
 | [M5 · Phase 4 — Admin UI](milestones/M5-admin/README.md) | Static Next.js admin: dashboard, calls, agent, providers, channels, settings. | 4 |
 | [M6 · Phase 5 — Lightweight local models](milestones/M6-local-models/README.md) | Local profile with small models: French default, English supported. | 4 |
-| [M7 · Docker, compose and deployment](milestones/M7-docker-deploy/README.md) | Containers and runbook usable on a Hetzner box behind Traefik. | 3 |
+| [M7 · Docker, compose and deployment](milestones/M7-docker-deploy/README.md) | Containers and runbook usable on a Hetzner box behind Traefik. | 2 |
 | [M8 · Acceptance, security and hardening](milestones/M8-acceptance/README.md) | Scenarios A-G with proofs, security greps, final adversarial audit. | 4 |

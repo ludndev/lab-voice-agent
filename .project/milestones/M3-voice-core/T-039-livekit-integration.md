@@ -2,7 +2,7 @@
 
 - **Milestone:** M3 · Phase 2 — Voice without Slack
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-030
+- **Depends on:** T-030, T-032
 - **Branch:** `feat/t-039-livekit-integration`
 - **Status:** todo
 

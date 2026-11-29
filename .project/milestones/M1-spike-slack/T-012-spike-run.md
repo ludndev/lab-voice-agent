@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-USER ACTION: create the Slack app from the manifest, provide tokens, run `make slack-spike`. Record answers 1-6 with screenshots in docs/spike-slack-calls.md.
+USER ACTION: create the Slack app from the manifest, provide tokens, run `make slack-spike`. Also verify the throwaway join page over public HTTPS from a phone. Record answers 1-6 with screenshots in docs/spike-slack-calls.md.
 
 ## Acceptance
 Q1 and Q2 YES => proceed. A NO on Q1 or Q2 halts all further work and is reported; the user decides what follows. Q3-Q6 only adjust scope as the prompt defines.

@@ -1,8 +1,8 @@
-# T-053 — Serve admin out/ from FastAPI (StaticFiles last) + Playwright smoke test
+# T-053 — Verify admin served from the api container + optional Playwright smoke test
 
 - **Milestone:** M5 · Phase 4 — Admin UI
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-051, T-052
+- **Depends on:** T-037, T-051, T-052
 - **Branch:** `feat/t-053-serve-static`
 - **Status:** todo
 

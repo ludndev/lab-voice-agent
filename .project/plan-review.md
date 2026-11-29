@@ -27,3 +27,13 @@ Round-1 fixes verified present. 11 new findings, all accepted:
 - Oversized tickets split: T-022/T-024, T-030/T-039, T-035/T-038.
 - Spike page served over public HTTPS; join_url from PUBLIC_BASE_URL.
 - Smaller gaps: live captions source, retention env var, .env.example sync test, `blocked` status for T-082, `.project/backlog/` for follow-ups, pyright and eslint hooks, ownership of startup questions 4 and 5, scaffold lands through T-001/T-003.
+
+## Round 3 — fresh adversarial Opus reviewer on PR #1: CHANGES_REQUESTED
+
+1 high, 4 medium, 5 low. All accepted:
+
+- Circular dependency fixed: the admin build stage and docker CI job moved into T-037 (T-070 removed); T-053 depends on T-037.
+- LiveKit webhook wiring added to T-037; T-039 depends on T-032 (config resolver); T-011 depends on T-010 and its phone/HTTPS check moved to T-012.
+- Branch protection: 0 required approvals, `ci-ok` only (single GitHub identity would deadlock otherwise).
+- T-063 (scenario D) depends on the admin pages.
+- Makefile targets assigned to tickets; T-000 has at most 3 blocking questions; `make regen` added.

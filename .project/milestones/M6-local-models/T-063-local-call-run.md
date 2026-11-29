@@ -2,7 +2,7 @@
 
 - **Milestone:** M6 · Phase 5 — Lightweight local models
 - **Type:** manual  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-061
+- **Depends on:** T-052, T-053, T-061
 - **Branch:** `docs/t-063-local-call-run`
 - **Status:** todo
 

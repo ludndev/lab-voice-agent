@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Ask at most 3 blocking questions now (Slack test workspace; OpenRouter key + model; public HTTPS option). Also ask explicitly whether M2/M3 (offline work) may be built while the Phase 0 spike is still open; until answered, only M0 and the offline parts of M1 proceed. Remaining questions are owned by tickets: T-032 asks the V1 STT/TTS provider, T-060 asks the hardware. Answers recorded in docs/decisions.md (no secrets).
+Ask at most 3 blocking questions now (Slack test workspace; OpenRouter key + model; public HTTPS option). Also ask, non-blocking, whether M2/M3 (offline work) may be built while the Phase 0 spike is still open; the default until answered is to wait, so only M0 and the offline parts of M1 proceed. Remaining questions are owned by tickets: T-032 asks the V1 STT/TTS provider, T-060 asks the hardware. Answers recorded in docs/decisions.md (no secrets).
 
 ## Acceptance
 docs/decisions.md merged via PR; T-012, T-032, T-036, T-060 depend on the relevant answers.

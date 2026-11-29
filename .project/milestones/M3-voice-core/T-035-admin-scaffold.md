@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-admin/ with App Router, strict TS, Tailwind, output export, trailingSlash, config.json, openapi-typescript + openapi-fetch, eslint (+ pre-commit hook), admin CI job. FastAPI mounts out/ with StaticFiles last (after all API routes) so /join and /admin are served by the API origin.
+admin/ with App Router, strict TS, Tailwind, output export, trailingSlash, config.json, openapi-typescript + openapi-fetch, eslint (+ pre-commit hook), admin CI job; owns `make gen-api`, `make build-admin` and a `make regen` target (openapi + client). FastAPI mounts out/ with StaticFiles last (after all API routes) so /join and /admin are served by the API origin.
 
 ## Acceptance
 `pnpm build` yields out/; `pnpm gen:api` no diff; API serves an index page from out/.

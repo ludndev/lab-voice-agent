@@ -2,7 +2,7 @@
 
 - **Milestone:** M7 · Docker, compose and deployment
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-070
+- **Depends on:** T-037
 - **Branch:** `feat/t-071-traefik-hardening`
 - **Status:** todo
 
