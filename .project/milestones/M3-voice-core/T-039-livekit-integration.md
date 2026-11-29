@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-030, T-032
 - **Branch:** `feat/t-039-livekit-integration`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Create room call-<id>, explicit dispatch of `voice-agent` with metadata (resolved config, no keys), short-lived tokens, 60s missed timer, room deleted and channel call ended on missed/rejected/failed (no orphan), startup sweep of stale ringing/active rows. Read current livekit-api docs first.

@@ -72,3 +72,10 @@ class ChannelFailed(DomainError):
 class RoomFailed(DomainError):
     code = "room_failed"
     default_message = "The media room could not be prepared."
+
+
+class DispatchFailed(DomainError):
+    """The agent could not be dispatched. The message only carries a non-secret reason."""
+
+    code = "dispatch_failed"
+    default_message = "The voice agent could not be dispatched."

@@ -37,7 +37,7 @@ L'interface `Channel` et le port `CallsPort` sont définis dans `voicelab/channe
 | `active` | `completed` | départ de l'utilisateur, outil `end_call`, durée maximale, raccrochage |
 | `active` | `failed` | erreur définitive |
 
-Les statuts `completed`, `missed`, `rejected` et `failed` sont terminaux (`TERMINAL_STATUSES`). Toute transition hors de ce tableau est refusée. Passer à `missed`, `rejected` ou `failed` ferme la room et termine l'appel côté canal : aucune room orpheline.
+Les statuts `completed`, `missed`, `rejected` et `failed` sont terminaux (`TERMINAL_STATUSES`). Toute transition hors de ce tableau est refusée. Passer à `missed`, `rejected` ou `failed` ferme la room et termine l'appel côté canal : aucune room orpheline. Ces effets de bord sont portés par `CallLifecycle` (`core/services/lifecycle.py`, voir [livekit-integration.md](livekit-integration.md)).
 
 ## Décision : comment l'agent obtient sa configuration et écrit les transcriptions
 
@@ -77,7 +77,7 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 ## Processus et canaux
 
 - Socket Mode Slack : un seul worker et une seule connexion (pas de `--reload` ni de workers multiples côté API pour la production).
-- Les minuteurs en mémoire (60 s avant `missed`) sont perdus au redémarrage : au démarrage, un balayage met à jour les appels `ringing` ou `active` périmés.
+- Les minuteurs en mémoire (60 s avant `missed`) sont perdus au redémarrage : au démarrage, un balayage (`sweep_stale_calls`, lancé par le lifespan de l'API, sûr avec plusieurs workers grâce au compare-and-set) met à jour les appels `ringing` ou `active` périmés et réarme les minuteurs des appels `ringing` encore récents. Le dispatch de l'agent n'embarque jamais les clés d'API (voir [livekit-integration.md](livekit-integration.md)).
 - Aucune clé, aucun token ni texte de transcription dans les logs.
 
 ## Sources consultées
@@ -86,6 +86,6 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 - SQLite clés étrangères : https://www.sqlite.org/foreignkeys.html
 - SQLAlchemy `TypeDecorator` et types mutables : https://docs.sqlalchemy.org/en/20/core/custom_types.html et https://docs.sqlalchemy.org/en/20/orm/extensions/mutable.html
 - Slack Calls API (`calls.add`, `calls.end`, participants) : https://docs.slack.dev/apis/web-api/ (relue en détail au ticket T-010)
-- LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (relue en détail aux tickets T-039 et T-033)
+- LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (lue pour T-039, URL détaillées dans [livekit-integration.md](livekit-integration.md) ; T-033 relira la partie worker)
 
 Quand `Call.channel_call_id` est `None` (mode bouton de secours), le cœur n'appelle ni `add_participant`, ni `remove_participant`, ni `end_call` sur le canal.
