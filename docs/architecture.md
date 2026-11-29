@@ -22,7 +22,7 @@ L'interface `Channel` et le port `CallsPort` sont définis dans `voicelab/channe
 1. `/callme` ou `POST /v1/calls` : le service d'appels crée un `Call` (`ringing`), une room LiveKit `call-<id>`, dispatche explicitement l'agent `voice-agent` et génère une clé de join à usage unique (5 minutes, seul le hash est stocké).
 2. Le canal enregistre l'appel (`Channel.register_call`, Slack : `calls.add`) puis poste la carte (`Channel.post_call_card`).
 3. L'utilisateur clique : la page `/join` échange la clé contre un token LiveKit (`POST /v1/calls/{id}/join`) et rejoint la room.
-4. L'agent accueille et dialogue ; chaque tour est écrit en base.
+4. L'agent (worker `voice-agent`, voir [agent-worker.md](agent-worker.md)) accueille et dialogue ; la persistance de chaque tour en base est le ticket T-034 (`SessionObserver`) : le worker de T-033 n'écrit rien en base.
 5. Les webhooks LiveKit font évoluer le statut et synchronisent les participants avec le canal.
 6. Fin d'appel : `Channel.end_call` avec la durée.
 
@@ -86,6 +86,6 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 - SQLite clés étrangères : https://www.sqlite.org/foreignkeys.html
 - SQLAlchemy `TypeDecorator` et types mutables : https://docs.sqlalchemy.org/en/20/core/custom_types.html et https://docs.sqlalchemy.org/en/20/orm/extensions/mutable.html
 - Slack Calls API (`calls.add`, `calls.end`, participants) : https://docs.slack.dev/apis/web-api/ (relue en détail au ticket T-010)
-- LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (lue pour T-039, URL détaillées dans [livekit-integration.md](livekit-integration.md) ; T-033 relira la partie worker)
+- LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (lue pour T-039, URL détaillées dans [livekit-integration.md](livekit-integration.md) ; worker relu pour T-033 : [agent-worker.md](agent-worker.md))
 
 Quand `Call.channel_call_id` est `None` (mode bouton de secours), le cœur n'appelle ni `add_participant`, ni `remove_participant`, ni `end_call` sur le canal.

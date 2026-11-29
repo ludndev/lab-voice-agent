@@ -4,6 +4,8 @@ SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/docker-compose.yml --env-file .env
 COMPOSE_LOCAL := $(COMPOSE) -f deploy/docker-compose.local-models.yml --profile local-models
 UV := uv --directory backend run
+# LiveKit server used by `make dev-agent` (the .env value is the Docker service name).
+LIVEKIT_URL ?= ws://localhost:7880
 
 ##@ Help
 .PHONY: help
@@ -34,8 +36,8 @@ dev: ## Run API + agent (auto-reload) + admin (next dev) together
 dev-api: ## Run the API with auto-reload
 	API_RELOAD=1 $(UV) voicelab-api
 
-dev-agent: ## Run the LiveKit agent worker in dev mode (after T-033)
-	@if [ -f backend/src/voicelab/agent/worker.py ]; then $(UV) python -m voicelab.agent.worker dev; else echo "skip (agent not present yet)"; fi
+dev-agent: ## Run the LiveKit agent worker in dev mode (LIVEKIT_URL defaults to ws://localhost:7880; keys from .env)
+	LIVEKIT_URL=$(LIVEKIT_URL) $(UV) python -m voicelab.agent.worker dev
 
 dev-admin: ## Run the admin UI with next dev (http://localhost:3000, API on 8000: set apiBaseUrl in admin/public/config.json)
 	cd admin && pnpm dev

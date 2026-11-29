@@ -104,7 +104,7 @@ Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé
 - Passer reject, hangup et échecs par `CallLifecycle.finish_call(..., background=True)`. `CallService` accepte un `lifecycle` optionnel (`CallService(..., rooms=app.state.rooms, lifecycle=app.state.lifecycle)`) : `mark_rejected` et `_fail` lui délèguent alors (suppression de la room ET `Channel.end_call`, un seul chemin) ; sans lui, comportement inchangé (suppression de la room seulement).
 - Exposer UN SEUL code de problème 410 pour les échecs de clé de join (les codes internes `join_key_invalid`, `join_key_expired`, `join_key_used` restent dans les journaux, pour ne pas servir d'oracle).
 - L'échappement mrkdwn et l'allowlist par défaut de l'installeur restent à T-041.
-- L'agent (T-033) doit passer `reason` comme donnée utilisateur citée, jamais dans le prompt système (voir la note de T-033).
+- Fait (T-033) : l'agent passe `reason` comme donnée utilisateur citée et délimitée, jamais dans le prompt système ; il valide les métadonnées de façon stricte, quitte la room sans arrivée de l'humain sous 60 s, 10 s après le départ du dernier humain et à `max_duration_s` (en supprimant la room, ce qui fait envoyer les webhooks de fin). Voir [agent-worker.md](agent-worker.md). Reste à T-031/T-037 : recevoir ces webhooks (`participant_left`, `room_finished`) et finaliser l'appel.
 
 ## `room.auto_create: false`
 
@@ -122,3 +122,4 @@ Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé
 - Vue d'ensemble de LiveKit Agents : https://docs.livekit.io/agents/
 - API du paquet installé `livekit-api` 1.2.3 (`LiveKitAPI`, `RoomService`, `AgentDispatchService`, `AccessToken`, `VideoGrants`, `TokenVerifier`, `WebhookReceiver`, `TwirpError`) : lue dans `backend/.venv/lib/python3.12/site-packages/livekit/api/`. `departure_timeout` est un champ de `CreateRoomRequest` (`livekit.protocol.room`).
 - Webhooks LiveKit (route et vérification de signature : T-031) : https://docs.livekit.io/home/server/webhooks/
+- Côté worker (lecture du dispatch, métadonnées de job, `agent_name`) : [agent-worker.md](agent-worker.md), qui liste les pages relues pour T-033.
