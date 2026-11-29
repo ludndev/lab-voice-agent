@@ -20,3 +20,6 @@ admin/.next/
 admin/next-env.d.ts
 *.tsbuildinfo
 .DS_Store
+
+# Spike run output (contains workspace/user/channel ids): commit an anonymised copy by hand if wanted
+docs/spike-results.json
