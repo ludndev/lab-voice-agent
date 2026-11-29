@@ -5,12 +5,16 @@ Pure ASGI (not `BaseHTTPMiddleware`) so that contextvars bound here reach the ro
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 
 import structlog
 from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from voicelab.api.errors import ErrorCode, problem_response
 
 log = structlog.get_logger("voicelab.api.request")
 
@@ -27,20 +31,39 @@ class RequestLogMiddleware:
             return
 
         request_id = uuid.uuid4().hex
+        # Clear at the start only: a stale context must not leak in, and the request's own
+        # context (one task per request under uvicorn) is discarded when it ends.
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
         status = 500
+        response_started = False
         started = time.perf_counter()
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal status
+            nonlocal status, response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 status = message["status"]
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
             await send(message)
 
         try:
             await self.app(scope, receive, send_wrapper)
+        except asyncio.CancelledError:
+            status = 499  # client closed the request
+            raise
+        except Exception as exc:
+            # Handled here, inside CORS and with request_id still bound: Starlette's own
+            # 500 handler runs outermost, after this context is gone (no request_id, no
+            # X-Request-ID, no CORS headers). The traceback goes to the (redacted) logs only.
+            log.error("unhandled_exception", exc_info=exc)
+            status = 500
+            if response_started:
+                raise  # too late to send a problem: let the server close the connection
+            response = problem_response(
+                Request(scope), 500, ErrorCode.INTERNAL_ERROR, "Internal server error."
+            )
+            await response(scope, receive, send_wrapper)
         finally:
             # `path` only: the query string can carry secrets.
             log.info(
@@ -50,4 +73,3 @@ class RequestLogMiddleware:
                 status=status,
                 duration_ms=round((time.perf_counter() - started) * 1000, 2),
             )
-            structlog.contextvars.clear_contextvars()

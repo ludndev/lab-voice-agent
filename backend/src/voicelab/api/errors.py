@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
-import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -15,8 +14,6 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 PROBLEM_TYPE_PREFIX = "urn:voicelab:problem:"
-
-log = structlog.get_logger("voicelab.api.errors")
 
 
 class ErrorCode:
@@ -175,14 +172,7 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
-async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    # The traceback goes to the (redacted) logs, never to the client.
-    log.error("unhandled_exception", exc_info=exc)
-    return problem_response(request, 500, ErrorCode.INTERNAL_ERROR, "Internal server error.")
-
-
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ApiError, _api_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
-    app.add_exception_handler(Exception, _unhandled_error_handler)

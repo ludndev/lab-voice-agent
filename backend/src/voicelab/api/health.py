@@ -19,6 +19,7 @@ router = APIRouter(tags=["health"])
 log = structlog.get_logger("voicelab.api.health")
 
 LIVEKIT_PROBE_TIMEOUT_S = 2.0
+CHECK_TIMEOUT_S = 2.0  # per dependency; a hung database must not hang the probe
 
 LiveKitProbe = Callable[[str], Awaitable[None]]
 
@@ -88,7 +89,11 @@ async def readyz(
     async def check_livekit() -> None:
         await probe(settings.livekit_url)
 
-    results = await asyncio.gather(check_database(), check_livekit(), return_exceptions=True)
+    results = await asyncio.gather(
+        asyncio.wait_for(check_database(), CHECK_TIMEOUT_S),
+        asyncio.wait_for(check_livekit(), CHECK_TIMEOUT_S),
+        return_exceptions=True,
+    )
     names = ("database", "livekit")
     # Log the exception class only: messages may embed URLs or credentials.
     for name, result in zip(names, results, strict=True):

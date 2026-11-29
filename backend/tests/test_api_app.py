@@ -1,7 +1,9 @@
+import asyncio
 import io
 import json
 import logging
 import sqlite3
+import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -10,15 +12,16 @@ import httpx
 import pytest
 import structlog
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from voicelab.api.auth import v1_router
+from voicelab.api.auth import require_admin, v1_router
 from voicelab.api.deps import get_db_session
 from voicelab.api.errors import ApiError, ErrorCode
 from voicelab.api.health import get_livekit_probe, probe_livekit
 from voicelab.api.main import create_app, generate_operation_id
+from voicelab.api.middleware import RequestLogMiddleware
 from voicelab.core.config import Settings
 from voicelab.core.logs import bind_call_id, configure_logging
 
@@ -130,16 +133,38 @@ async def test_missing_or_invalid_key_is_401(client: httpx.AsyncClient, headers:
     assert response.headers["www-authenticate"] == "Bearer"
 
 
-async def test_all_v1_routes_require_admin(client: httpx.AsyncClient) -> None:
-    schema = (await client.get("/openapi.json")).json()
-    operations = [
-        op
-        for path, item in schema["paths"].items()
-        if path.startswith("/v1")
-        for op in item.values()
-    ]
-    assert operations
-    assert all(op["security"] == [{"AdminBearer": []}] for op in operations)
+# Planned public routes (method, path template). Later tickets extend this set, with a reason.
+PUBLIC_ROUTES = {
+    ("POST", "/v1/calls/{call_id}/join"),  # one-time join key
+    ("POST", "/webhooks/livekit"),  # signature verified
+}
+
+
+async def test_all_v1_routes_require_admin(app: FastAPI) -> None:
+    checked = 0
+    for ctx in iter_route_contexts(app.routes):
+        path = ctx.path or ""
+        if not path.startswith("/v1"):
+            continue
+        for method in ctx.methods or set():
+            if (method, path) in PUBLIC_ROUTES:
+                continue
+            dependant = getattr(ctx, "dependant", None)
+            assert dependant is not None, f"{method} {path} is not an APIRoute"
+            assert require_admin in {d.call for d in dependant.dependencies}, f"{method} {path}"
+            checked += 1
+    assert checked
+
+
+async def test_operation_ids_are_unique(tmp_path: Path) -> None:
+    schema = create_app(make_settings(tmp_path)).openapi()
+    ids = [op["operationId"] for item in schema["paths"].values() for op in item.values()]
+    assert ids
+    assert len(ids) == len(set(ids))
+
+
+async def test_unknown_v1_path_is_404_without_auth(client: httpx.AsyncClient) -> None:
+    assert_problem(await client.get("/v1/unknown"), 404, ErrorCode.NOT_FOUND)
 
 
 # --- errors -----------------------------------------------------------------------------
@@ -179,6 +204,44 @@ async def test_unexpected_error_is_generic_and_logged_without_leak(
     assert "hunter2" not in response.text
     assert "Traceback" not in response.text
     assert "RuntimeError" in log_stream.getvalue()  # the traceback is in the logs, not the body
+
+
+async def test_500_keeps_request_id_log_and_cors(tmp_path: Path, log_stream: io.StringIO) -> None:
+    app = create_app(make_settings(tmp_path, cors_origins=[ORIGIN]))
+    configure_logging("test", stream=log_stream)
+    add_test_routes(app)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)  # app exceptions are fully handled
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+            response = await c.get("/v1/_boom", headers={**auth(), "Origin": ORIGIN})
+    assert_problem(response, 500, ErrorCode.INTERNAL_ERROR)
+    assert response.headers["access-control-allow-origin"] == ORIGIN
+    request_id = response.headers["x-request-id"]
+    entries = log_lines(log_stream)
+    error = next(e for e in entries if e["event"] == "unhandled_exception")
+    access = next(e for e in entries if e["event"] == "http_request")
+    assert error["request_id"] == access["request_id"] == request_id
+    assert access["status"] == 500
+
+
+async def test_cancelled_request_is_logged_as_499(log_stream: io.StringIO) -> None:
+    async def cancelled(scope: Any, receive: Any, send: Any) -> None:
+        raise asyncio.CancelledError
+
+    configure_logging("test", stream=log_stream)
+    middleware = RequestLogMiddleware(cancelled)
+    scope = {"type": "http", "method": "GET", "path": "/x", "headers": [], "query_string": b""}
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def send(_message: Any) -> None:
+        return None
+
+    with pytest.raises(asyncio.CancelledError):
+        await middleware(scope, receive, send)  # type: ignore[arg-type]
+    entry = next(e for e in log_lines(log_stream) if e["event"] == "http_request")
+    assert entry["status"] == 499
 
 
 # --- OpenAPI and docs ---------------------------------------------------------------------
@@ -311,6 +374,30 @@ async def test_readyz_livekit_down_does_not_leak(app: FastAPI, client: httpx.Asy
     assert "secret" not in response.text
 
 
+async def test_readyz_returns_503_when_database_hangs(
+    app: FastAPI, client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Hanging:
+        async def execute(self, *_args: Any, **_kwargs: Any) -> None:
+            await asyncio.sleep(3600)
+
+    async def hanging_session() -> AsyncIterator[AsyncSession]:
+        yield Hanging()  # type: ignore[misc]
+
+    monkeypatch.setattr("voicelab.api.health.CHECK_TIMEOUT_S", 0.2)
+    app.dependency_overrides[get_db_session] = hanging_session
+    app.dependency_overrides[get_livekit_probe] = lambda: _ok_probe
+    started = time.perf_counter()
+    response = await client.get("/readyz")
+    assert time.perf_counter() - started < 3
+    assert response.status_code == 503
+    assert response.json()["checks"] == {"database": "fail", "livekit": "ok"}
+
+
+async def _ok_probe(_url: str) -> None:
+    return None
+
+
 async def test_probe_livekit_converts_ws_to_http(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
 
@@ -371,6 +458,7 @@ def test_redaction_of_keys_values_and_nesting() -> None:
             transcript=["line one"],
             headers={"Authorization": "Bearer abc.def", "x-ok": "visible"},
             note="sent xoxb-123-456-abc and xapp-1-A-2-b and Bearer zzz9",
+            url="connect postgresql://dbuser:dbpass@db:5432/x ok",
             api_key="sk-live",
             context="kept",
         )
@@ -387,6 +475,7 @@ def test_redaction_of_keys_values_and_nesting() -> None:
         "zzz9",
         "sk-live",
         "stdlibtoken",
+        "dbpass",
     ):
         assert leaked not in output
     first = json.loads(output.splitlines()[0])

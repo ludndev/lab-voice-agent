@@ -32,7 +32,7 @@ dev: ## Run API + agent (auto-reload) + admin (next dev) together
 	$(MAKE) -j3 dev-api dev-agent dev-admin
 
 dev-api: ## Run the API with auto-reload
-	$(UV) uvicorn --factory voicelab.api.main:create_app --reload --host 0.0.0.0 --port 8000
+	API_RELOAD=1 $(UV) voicelab-api
 
 dev-agent: ## Run the LiveKit agent worker in dev mode (after T-033)
 	@if [ -f backend/src/voicelab/agent/worker.py ]; then $(UV) python -m voicelab.agent.worker dev; else echo "skip (agent not present yet)"; fi

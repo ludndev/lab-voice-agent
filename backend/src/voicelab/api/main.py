@@ -8,6 +8,7 @@ voicelab.api.main:create_app` or `voicelab-api` (`make dev-api`).
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -131,14 +132,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def run() -> None:
-    """Console entry point (`voicelab-api`)."""
+    """Console entry point (`voicelab-api`). `API_RELOAD=1` enables auto-reload (`make dev-api`)."""
     # log_config=None: our JSON logging replaces uvicorn's; access_log=False: the request
     # middleware already logs each request (uvicorn's would include the query string).
     uvicorn.run(
         "voicelab.api.main:create_app",
         factory=True,
-        host="0.0.0.0",  # noqa: S104 (runs in a container behind the reverse proxy)
-        port=8000,
+        host=os.environ.get("API_HOST", "0.0.0.0"),  # noqa: S104 (container behind the proxy)
+        port=int(os.environ.get("API_PORT", "8000")),
+        reload=os.environ.get("API_RELOAD") == "1",
         log_config=None,
         access_log=False,
         log_level="info",

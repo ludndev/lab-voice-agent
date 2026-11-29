@@ -17,8 +17,10 @@ REDACTED = "[REDACTED]"
 _SENSITIVE_KEY = re.compile(
     r"(^|_)(authorization|cookie|token|apikey|api_key|secret|password|passwd|transcript|text)($|_)"
 )
-# Secrets that slip into free text: bearer tokens and Slack tokens.
-_SECRET_VALUE = re.compile(r"(Bearer\s+\S+|xox[a-z]-[\w-]+|xapp-[\w-]+)", re.IGNORECASE)
+# Secrets that slip into free text: bearer tokens, Slack tokens, credentials in URLs.
+_SECRET_VALUE = re.compile(
+    r"(Bearer\s+\S+|xox[a-z]-[\w-]+|xapp-[\w-]+|(?<=://)[^\s/@]+:[^\s/@]+(?=@))", re.IGNORECASE
+)
 
 _HANDLER_MARK = "_voicelab_json_handler"
 # httpx logs full request URLs at INFO.
