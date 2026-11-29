@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-023
 - **Branch:** `feat/t-030-calls-state-keys`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 core/services/calls.py transitions (ringing/active/completed/missed/rejected/failed), single-use 5-min join key (hash only, 410 on reuse/expiry), and a no-op `web` channel adapter (dev/test only) so a call and its join_url can be created before any Slack adapter exists.
