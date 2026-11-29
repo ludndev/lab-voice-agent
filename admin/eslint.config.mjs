@@ -16,6 +16,7 @@ export default defineConfig([
         "error",
         { object: "window", property: "localStorage", message: "Use sessionStorage via src/lib/api.ts." },
         { object: "globalThis", property: "localStorage", message: "Use sessionStorage via src/lib/api.ts." },
+        { object: "self", property: "localStorage", message: "Use sessionStorage via src/lib/api.ts." },
       ],
     },
   },
