@@ -46,7 +46,7 @@ migrate: ## Apply Alembic migrations (alembic upgrade head, DATABASE_URL from .e
 	$(UV) alembic upgrade head
 
 ##@ Quality
-.PHONY: testlint lint-backend format typecheck check pre-commit
+.PHONY: test lint lint-backend format typecheck check pre-commit
 test: ## Run backend tests
 	$(UV) pytest -q
 

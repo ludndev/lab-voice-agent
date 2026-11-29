@@ -10,7 +10,8 @@ ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 PROD_OK = {
     "app_env": "prod",
     "public_base_url": "https://voice.example.com",
-    "admin_api_key": "a-real-admin-key",
+    "admin_api_key": "k" * 40,
+    "livekit_public_url": "wss://lk.example.com",
     "livekit_api_key": "APIreal",
     "livekit_api_secret": "x" * 40,
 }
@@ -29,7 +30,7 @@ def make(**kwargs: object) -> Settings:
 def test_defaults_match_dev_setup() -> None:
     s = make()
     assert s.app_env == "dev"
-    assert s.database_url.startswith("sqlite+aiosqlite:")
+    assert s.get_database_url().startswith("sqlite+aiosqlite:")
     assert s.cors_origins == []
     assert s.transcript_retention_days == 30
 
@@ -66,6 +67,8 @@ def test_prod_accepts_real_values() -> None:
     ("override", "message"),
     [
         ({"admin_api_key": "change-me"}, "ADMIN_API_KEY"),
+        ({"admin_api_key": "short"}, "ADMIN_API_KEY must be at least 32"),
+        ({"livekit_public_url": "ws://lk.example.com"}, "wss://"),
         ({"livekit_api_key": "devkey"}, "LIVEKIT_API_KEY"),
         ({"livekit_api_secret": DEV_LIVEKIT_API_SECRET}, "LIVEKIT_API_SECRET"),
         ({"livekit_api_secret": "short"}, "at least 32"),
@@ -102,3 +105,33 @@ def test_env_example_and_settings_in_sync() -> None:
     keys = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", ENV_EXAMPLE.read_text(), re.MULTILINE))
     fields = {name.upper() for name in Settings.model_fields}
     assert keys == fields
+
+
+def test_failing_prod_config_never_shows_secrets() -> None:
+    secrets = {
+        "slack_bot_token": "xoxb-secret-value",
+        "tts_api_key": "tts-secret-value",
+        "llm_api_key": "llm-secret-value",
+        "database_url": "postgresql+asyncpg://u:db-secret-value@h/db",
+        "livekit_api_secret": "lk-secret-value",
+    }
+    with pytest.raises(ValidationError) as info:
+        make(**{**PROD_OK, **secrets, "admin_api_key": "change-me"})
+    assert "secret-value" not in str(info.value) + repr(info.value)
+
+
+def test_database_url_normalised_and_hidden() -> None:
+    s = make(database_url="postgres://u:pw-secret-value@h/db")
+    assert s.get_database_url() == "postgresql+asyncpg://u:pw-secret-value@h/db"
+    assert (
+        make(database_url="postgresql://u@h/db")
+        .get_database_url()
+        .startswith("postgresql+asyncpg://")
+    )
+    assert "pw-secret-value" not in repr(s) + repr(s.model_dump()) + s.model_dump_json()
+
+
+def test_unsupported_database_url_scheme() -> None:
+    with pytest.raises(ValidationError, match="DATABASE_URL must start with") as info:
+        make(database_url="mysql://u:pw-secret-value@h/db")
+    assert "pw-secret-value" not in str(info.value)

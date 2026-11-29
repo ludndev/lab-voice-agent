@@ -14,6 +14,7 @@ def alembic_config(database_url: str | None = None) -> Config:
     """Alembic config; requires `alembic.ini` and `alembic/` next to `src/` (in the api image)."""
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    config.attributes["configure_logger"] = False  # keep the application logging
     if database_url is not None:
         config.attributes["database_url"] = database_url
     return config

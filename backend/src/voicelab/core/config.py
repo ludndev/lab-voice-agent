@@ -5,13 +5,36 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BeforeValidator, Field, SecretStr, model_validator
+from pydantic import BeforeValidator, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 DEV_ADMIN_API_KEY = "change-me"
 DEV_LIVEKIT_API_KEY = "devkey"
 DEV_LIVEKIT_API_SECRET = "devsecret-change-me-at-least-32-chars"  # noqa: S105 (public dev default)
 MIN_LIVEKIT_SECRET_LENGTH = 32
+MIN_ADMIN_API_KEY_LENGTH = 32
+DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///./data/voicelab.db"
+
+_URL_PREFIXES = {
+    "postgres://": "postgresql+asyncpg://",
+    "postgresql://": "postgresql+asyncpg://",
+    "sqlite://": "sqlite+aiosqlite://",
+}
+_SUPPORTED_URL_PREFIXES = ("postgresql+asyncpg://", "sqlite+aiosqlite://")
+
+
+def normalize_database_url(url: str) -> str:
+    """Map common plain schemes to the async drivers; reject anything else (value not echoed)."""
+    for prefix, replacement in _URL_PREFIXES.items():
+        if url.startswith(prefix):
+            url = replacement + url[len(prefix) :]
+            break
+    if not url.startswith(_SUPPORTED_URL_PREFIXES):
+        raise ValueError(
+            "DATABASE_URL must start with sqlite+aiosqlite:// or postgresql+asyncpg:// "
+            "(postgres:// and postgresql:// are accepted and converted)"
+        )
+    return url
 
 
 def _split_comma(value: Any) -> Any:
@@ -32,14 +55,17 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
+        # Never echo input values (they may be secrets) in validation errors.
+        hide_input_in_errors=True,
     )
 
     # App
     app_env: Literal["dev", "test", "prod"] = "dev"
     public_base_url: str = "http://localhost:8000"
     admin_api_key: SecretStr = SecretStr(DEV_ADMIN_API_KEY)
-    # May embed a password (Postgres): kept out of repr.
-    database_url: str = Field(default="sqlite+aiosqlite:///./data/voicelab.db", repr=False)
+    # May embed a password (Postgres): SecretStr hides it from repr and model_dump.
+    # Use `get_database_url()` to read the real value.
+    database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     cors_origins: CommaSeparated = []
     transcript_retention_days: int = Field(default=30, ge=0)
 
@@ -69,13 +95,28 @@ class Settings(BaseSettings):
     tts_voice: str = ""
     local_llm_model: str = "qwen2.5:1.5b"
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: Any) -> Any:
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if isinstance(value, str):
+            return normalize_database_url(value)
+        return value
+
+    def get_database_url(self) -> str:
+        return self.database_url.get_secret_value()
+
     @model_validator(mode="after")
     def _refuse_dev_defaults_in_prod(self) -> Self:
         if self.app_env != "prod":
             return self
         problems: list[str] = []
-        if self.admin_api_key.get_secret_value() == DEV_ADMIN_API_KEY:
+        admin_key = self.admin_api_key.get_secret_value()
+        if admin_key == DEV_ADMIN_API_KEY:
             problems.append("ADMIN_API_KEY must not be the dev default")
+        elif len(admin_key) < MIN_ADMIN_API_KEY_LENGTH:
+            problems.append(f"ADMIN_API_KEY must be at least {MIN_ADMIN_API_KEY_LENGTH} chars")
         if self.livekit_api_key == DEV_LIVEKIT_API_KEY:
             problems.append("LIVEKIT_API_KEY must not be the dev default")
         secret = self.livekit_api_secret.get_secret_value()
@@ -87,6 +128,8 @@ class Settings(BaseSettings):
             )
         if not self.public_base_url.startswith("https://"):
             problems.append("PUBLIC_BASE_URL must use https:// in production")
+        if not self.livekit_public_url.startswith("wss://"):
+            problems.append("LIVEKIT_PUBLIC_URL must use wss:// in production")
         if problems:
             raise ValueError("; ".join(problems))
         return self

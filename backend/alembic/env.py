@@ -12,14 +12,15 @@ from voicelab.core.db import create_engine
 from voicelab.core.models import Base, UTCDateTime
 
 config = context.config
-if config.config_file_name is not None:
+# Skipped when called from the app (run_migrations) so the app logging is left untouched.
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
 
 def get_url() -> str:
-    return config.attributes.get("database_url") or get_settings().database_url
+    return config.attributes.get("database_url") or get_settings().get_database_url()
 
 
 def render_item(type_: str, obj: Any, autogen_context: Any) -> str | bool:
@@ -51,12 +52,20 @@ def do_run_migrations(connection: Connection) -> None:
     _configure(connection=connection)
     with context.begin_transaction():
         context.run_migrations()
+    if connection.dialect.name == "sqlite":
+        violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+        if violations:
+            raise RuntimeError(f"foreign key violations after migration: {len(violations)} rows")
 
 
 async def run_async_migrations() -> None:
-    engine = create_engine(get_url())
+    # SQLite batch mode drops and recreates tables: with foreign keys enforced, ON DELETE CASCADE
+    # would silently delete child rows. Foreign keys are checked afterwards instead.
+    # https://alembic.sqlalchemy.org/en/latest/batch.html#dealing-with-referencing-foreign-keys
+    engine = create_engine(get_url(), foreign_keys=False)
     async with engine.connect() as connection:
         await connection.run_sync(do_run_migrations)
+        await connection.commit()
     await engine.dispose()
 
 
