@@ -76,7 +76,7 @@ def test_run_prints_token_and_page_url_without_secret(capsys: pytest.CaptureFixt
     out = capsys.readouterr()
     assert SECRET not in out.out + out.err
     token, page_url = out.out.split()
-    assert page_url.startswith("https://page.example.com/?url=wss%3A%2F%2Flk.example.com&token=")
+    assert page_url.startswith("https://page.example.com/#url=wss%3A%2F%2Flk.example.com&token=")
     assert page_url.endswith(token)
 
 
@@ -111,3 +111,21 @@ def test_html_has_no_join_or_storage_on_load() -> None:
     assert not re.search(r"^\s*(await\s+)?join\(\)", html, re.M)
     body = html.split("async function join()")[1].split("async function toggleMute")[0]
     assert "room.connect(" in body
+
+
+def test_html_reads_fragment_and_clears_it() -> None:
+    html = HTML.read_text(encoding="utf-8")
+    assert "location.hash" in html
+    assert 'query.get("id")' not in html and 'get("k")' not in html
+    assert re.search(r"history\.replaceState\(null, \"\", location\.pathname\)", html)
+
+
+def test_html_error_survives_disconnect_and_handles_audio() -> None:
+    html = HTML.read_text(encoding="utf-8")
+    assert "lastError" in html.split("RoomEvent.Disconnected")[1].split("});")[0]
+    assert "RoomEvent.TrackUnsubscribed" in html
+    assert "startAudio" in html
+    join = html.split("async function join()")[1]
+    assert join.index("new AudioContext()") < join.index("await ")
+    toggle = html.split("async function toggleMute")[1].split('$("join")')[0]
+    assert "try {" in toggle and "catch" in toggle

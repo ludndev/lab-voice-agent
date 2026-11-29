@@ -50,19 +50,21 @@
 
   if (!window.isSecureContext) $("warn").style.display = "block";
 
-  // Prefill only. Parameters `id` and `k` (spike join_url) are accepted and ignored.
-  const params = new URLSearchParams(location.search);
-  $("url").value = params.get("url") || "";
-  $("token").value = params.get("token") || "";
-  if (location.search) history.replaceState(null, "", location.pathname); // keep the token out of history/referrers
+  // Prefill only. url/token come from the fragment (#url=...&token=..., not sent to the server);
+  // the old query form is still read. `id` and `k` (spike join_url) are accepted and ignored.
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const query = new URLSearchParams(location.search);
+  $("url").value = params.get("url") || query.get("url") || "";
+  $("token").value = params.get("token") || query.get("token") || "";
+  if (location.hash || location.search) history.replaceState(null, "", location.pathname); // clear it from the address bar
 
   let room = null;
   let audioCtx = null;
   let rafId = 0;
   let muted = false;
+  let lastError = "";
 
   function startMeter(mediaStreamTrack) {
-    audioCtx = new AudioContext();
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 512;
     audioCtx.createMediaStreamSource(new MediaStream([mediaStreamTrack])).connect(analyser);
@@ -102,15 +104,26 @@
     const { Room, RoomEvent, Track } = window.LivekitClient;
     $("join").disabled = true;
     setState("Connexion en cours…");
+    lastError = "";
+    // Created synchronously in the click handler so iOS Safari allows audio.
+    audioCtx = new AudioContext();
+    audioCtx.resume().catch(() => {});
     try {
       room = new Room();
       room.on(RoomEvent.Reconnecting, () => setState("Reconnexion…"));
       room.on(RoomEvent.Reconnected, () => setState("Connecté"));
-      room.on(RoomEvent.Disconnected, () => { setState("Déconnecté"); resetUi(); });
+      room.on(RoomEvent.Disconnected, () => {
+        setState(lastError ? "Déconnecté : " + lastError : "Déconnecté");
+        resetUi();
+      });
       room.on(RoomEvent.TrackSubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) document.body.appendChild(track.attach());
       });
+      room.on(RoomEvent.TrackUnsubscribed, (track) => {
+        track.detach().forEach((el) => el.remove());
+      });
       await room.connect(url, token);
+      if (typeof room.startAudio === "function") await room.startAudio().catch(() => {});
       setState("Connecté, activation du microphone…");
       await room.localParticipant.setMicrophoneEnabled(true);
       const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
@@ -119,18 +132,24 @@
       $("leave").disabled = false;
       setState("Connecté");
     } catch (err) {
-      setState("Échec : " + (err && err.message ? err.message : err));
-      if (room) room.disconnect();
+      lastError = "Échec : " + (err && err.message ? err.message : err);
+      setState(lastError);
+      if (room) room.disconnect(); // its Disconnected handler shows lastError too
       resetUi();
     }
   }
 
   async function toggleMute() {
     if (!room) return;
-    muted = !muted;
-    await room.localParticipant.setMicrophoneEnabled(!muted);
-    $("mute").textContent = muted ? "Réactiver le micro" : "Couper le micro";
-    setState(muted ? "Connecté (micro coupé)" : "Connecté");
+    const next = !muted;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(!next);
+      muted = next;
+      $("mute").textContent = muted ? "Réactiver le micro" : "Couper le micro";
+      setState(muted ? "Connecté (micro coupé)" : "Connecté");
+    } catch (err) {
+      setState("Échec du micro : " + (err && err.message ? err.message : err));
+    }
   }
 
   $("join").addEventListener("click", join);

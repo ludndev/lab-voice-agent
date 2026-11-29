@@ -48,8 +48,9 @@ def mint_token(
 
 
 def build_page_url(page_base_url: str, livekit_url: str, token: str) -> str:
-    query = urlencode({"url": livekit_url, "token": token})
-    return f"{page_base_url.rstrip('/')}/?{query}"
+    # Fragment, not query: it is not sent to the web server (no token in its access log).
+    fragment = urlencode({"url": livekit_url, "token": token})
+    return f"{page_base_url.rstrip('/')}/#{fragment}"
 
 
 def run(argv: list[str], env: Mapping[str, str]) -> int:

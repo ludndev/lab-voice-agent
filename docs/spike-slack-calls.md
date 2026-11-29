@@ -62,7 +62,9 @@ set -a; . ./.env; set +a
 uv --directory backend run python ../scripts/dev_token.py spike-room alice
 ```
 
-`dev_token.py` crée un jeton de 10 minutes (`--ttl` en secondes) limité à la salle donnée, à partir de `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`, sans jamais afficher le secret. Si `LIVEKIT_PUBLIC_URL` est défini, il affiche aussi l'adresse de la page à ouvrir (`PAGE_BASE_URL`, par défaut `http://localhost:8080`) avec `url` et `token` en paramètres ; la page les efface de la barre d'adresse après lecture.
+`dev_token.py` crée un jeton de 10 minutes (`--ttl` en secondes) limité à la salle donnée, à partir de `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`, sans jamais afficher le secret. Si `LIVEKIT_PUBLIC_URL` est défini, il affiche aussi l'adresse de la page à ouvrir (`PAGE_BASE_URL`, par défaut `http://localhost:8080`) avec `url` et `token` dans le fragment (`/#url=...&token=...`) : le fragment n'est pas envoyé au serveur web (pas de jeton dans son journal) ; la page le lit puis l'efface de la barre d'adresse. Le jeton reste visible dans le champ de la page et dans ce que tu copies.
+
+**Important : la `join_url` du spike (`/join/?id=...&k=spike`), ouverte depuis la carte Slack, affiche la page avec les champs VIDES** (`id` et `k` sont ignorés). Pour le test sur téléphone (T-012), ouvre l'adresse affichée par `dev_token.py` avec `PAGE_BASE_URL=https://<tunnel-page>` et `LIVEKIT_PUBLIC_URL=wss://<tunnel-livekit>` définis, ou colle l'URL et le jeton à la main.
 
 Test depuis un téléphone : mets un tunnel HTTPS devant le port 8080 (par exemple `cloudflared tunnel --url http://localhost:8080`) et un second pour 7880 (`wss://` pour `LIVEKIT_PUBLIC_URL`), puis `PUBLIC_BASE_URL=https://<tunnel-page>` pour que `join_url` pointe sur `/join/`. Voir `docs/runbook.md` (HTTPS, ports).
 
