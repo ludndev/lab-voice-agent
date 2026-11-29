@@ -2,7 +2,7 @@
 
 - **Milestone:** M5 · Phase 4 — Admin UI
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-050, T-034
+- **Depends on:** T-050, T-034, T-040
 - **Branch:** `feat/t-051-admin-dashboard-calls`
 - **Status:** todo
 

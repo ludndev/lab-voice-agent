@@ -1,16 +1,16 @@
-# T-070 — Multi-stage Dockerfiles (api+admin build, agent) with healthchecks
+# T-070 — Add the Next.js build stage to Dockerfile.api and the docker CI job
 
 - **Milestone:** M7 · Docker, compose and deployment
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-053, T-033
-- **Branch:** `feat/t-070-dockerfiles`
+- **Depends on:** T-053, T-037
+- **Branch:** `feat/t-070-dockerfile-admin-stage`
 - **Status:** todo
 
 ## Scope
-Dockerfile.api (pnpm build then python image copying out/), Dockerfile.agent (download-files for silero/turn-detector models), non-root, uv frozen sync, .dockerignore; adds the path-filtered docker CI job.
+Multi-stage: pnpm build then copy out/ into the python image; docker CI job (changes-detection, feeds ci-ok).
 
 ## Acceptance
-`docker build` succeeds in CI.
+`docker build` succeeds in CI; admin served from the container.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

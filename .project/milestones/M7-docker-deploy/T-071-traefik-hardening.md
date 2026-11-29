@@ -1,16 +1,16 @@
-# T-071 — Full docker-compose.yml (api, agent, livekit), traefik.example.yml
+# T-071 — traefik.example.yml, volumes/backups notes, TURN/443 guidance
 
 - **Milestone:** M7 · Docker, compose and deployment
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-070, T-005
-- **Branch:** `feat/t-071-compose-full`
+- **Depends on:** T-070
+- **Branch:** `feat/t-071-traefik-hardening`
 - **Status:** todo
 
 ## Scope
-Adds api and agent to the T-005 compose, healthchecks, volumes, optional Traefik labels.
+Optional Traefik labels, persistence volumes, ports and TURN over TLS guidance.
 
 ## Acceptance
-`docker compose config` valid in CI; services healthy verified by the user or CI.
+`docker compose config` valid in CI.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

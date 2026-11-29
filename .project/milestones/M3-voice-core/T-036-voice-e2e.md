@@ -2,7 +2,7 @@
 
 - **Milestone:** M3 · Phase 2 — Voice without Slack
 - **Type:** manual  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-000, T-005, T-033, T-034, T-035
+- **Depends on:** T-000, T-005, T-033, T-034, T-037, T-038
 - **Branch:** `docs/t-036-voice-e2e`
 - **Status:** todo
 

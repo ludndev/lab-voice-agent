@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-core/config.py with all env vars of the prompt, core/db.py (SQLite default, Postgres via DATABASE_URL), initial migration, seed of agent_profile and provider_config.
+core/config.py with all env vars of the prompt plus TRANSCRIPT_RETENTION_DAYS (and a test that .env.example and Settings stay in sync), core/db.py (SQLite default, Postgres via DATABASE_URL), initial migration, seed of agent_profile and provider_config.
 
 ## Acceptance
 Migration up/down tested on SQLite; settings tests; no secret in logs.

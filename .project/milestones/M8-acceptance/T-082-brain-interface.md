@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Only after the user validates Phase 6. Status stays deferred until then.
+Only after the user validates Phase 6. Status stays `blocked` until then.
 
 ## Acceptance
 Deferred.

@@ -10,7 +10,7 @@
 USER ACTION: create the Slack app from the manifest, provide tokens, run `make slack-spike`. Record answers 1-6 with screenshots in docs/spike-slack-calls.md.
 
 ## Acceptance
-Q1 and Q2 YES => proceed. Any NO => stop and report; M4 is then dropped, not worked around. Q3-Q6 adjust scope as the prompt defines.
+Q1 and Q2 YES => proceed. A NO on Q1 or Q2 halts all further work and is reported; the user decides what follows. Q3-Q6 only adjust scope as the prompt defines.
 
 ## Definition of done
 - Done by the user or in a real environment; delivered as an evidence PR (docs, screenshots, logs; no secrets).

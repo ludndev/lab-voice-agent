@@ -2,7 +2,7 @@
 
 - **Milestone:** M0 · Bootstrap & tooling
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-001
+- **Depends on:** T-001, T-002
 - **Branch:** `feat/t-004-pr-workflow`
 - **Status:** todo
 

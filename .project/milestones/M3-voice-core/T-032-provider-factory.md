@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-core/providers: build LiveKit LLM/STT/TTS objects from provider_config + env; admin values override env, keys env-only; re-read per call. Verify OpenRouter does not provide STT/TTS and document the chosen V1 STT/TTS provider.
+core/providers: build LiveKit LLM/STT/TTS objects from provider_config + env; admin values override env, keys env-only; re-read per call. Verify what OpenRouter really offers; this ticket asks the user for the V1 STT/TTS provider and documents it.
 
 ## Acceptance
 Factory tests for cloud-start, local, mixed presets.

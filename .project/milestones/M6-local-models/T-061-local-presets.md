@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Presets exposed in API and admin; FR default, EN selectable for STT language and voice.
+Local default values for the presets (the preset field itself exists since T-022); FR default, EN selectable for STT language and voice.
 
 ## Acceptance
 Scenario D automated with fake endpoints; real OpenRouter-to-Ollama switch proven in T-063.

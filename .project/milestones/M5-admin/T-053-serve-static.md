@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Mount order, SPA fallbacks via trailingSlash, optional Playwright smoke on out/.
+Verify the StaticFiles mount serves all admin pages, trailingSlash routes, optional Playwright smoke on out/.
 
 ## Acceptance
 No request to a Next server; pages load from the API container.

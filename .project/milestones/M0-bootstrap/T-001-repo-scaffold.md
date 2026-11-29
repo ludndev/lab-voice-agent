@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-backend/pyproject.toml + uv.lock (Python 3.12, deps pinned to current PyPI versions), Makefile with default `help` and grouped targets, .gitignore, .pre-commit-config.yaml (ruff, gitleaks, hygiene), .env.example fully commented, package skeleton `voicelab/{api,agent,channels,core}`.
+backend/pyproject.toml + uv.lock (Python 3.12, deps pinned to current PyPI versions), Makefile with default `help` and grouped targets, .gitignore, .pre-commit-config.yaml (ruff, gitleaks, hygiene, local pyright hook; admin eslint hook added by T-035). The scaffold files already drafted locally (Makefile, pyproject, models, channel interface) land through the T-001/T-003 PRs, .env.example fully commented, package skeleton `voicelab/{api,agent,channels,core}`.
 
 ## Acceptance
 Makefile and CI steps skip a stage whose directory does not exist yet (admin/, openapi script, Dockerfiles) so `make check` is green from day one. `make` prints grouped help; `make install lint typecheck test` pass; `pre-commit run --all-files` passes; no secret committed.

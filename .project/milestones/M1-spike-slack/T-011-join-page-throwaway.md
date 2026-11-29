@@ -7,10 +7,10 @@
 - **Status:** todo
 
 ## Scope
-Plain static HTML in scripts/ using livekit-client (not Next.js; the real page is T-035), dev token script, HTTPS/mic requirement documented.
+Plain static HTML in scripts/ using livekit-client (not Next.js; the real page is T-038), dev token script, served through the T-005 tunnel/Traefik on public HTTPS (Slack clients and mobile must reach it); slack_spike.py sets join_url to that public address.
 
 ## Acceptance
-Joining a test room from localhost works with mic permission.
+Joining a test room from the public HTTPS URL works with mic permission, including from a phone.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

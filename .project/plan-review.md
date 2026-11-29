@@ -13,3 +13,17 @@
 - Manual tickets get an evidence-PR definition of done; T-082 is a `pr` ticket, deferred.
 - Missing dependency edges, endpoint/page coverage (settings, channel users, purge job, failed status), single Next.js scaffold, risk notes (agent API drift, model downloads, TURN 443, single Socket Mode worker, startup sweep, local model quality) added.
 - Docs language rule (French for user-facing docs) added.
+
+## Round 2 — fresh adversarial Opus reviewer: CHANGES_REQUESTED
+
+Round-1 fixes verified present. 11 new findings, all accepted:
+
+- Go/no-go semantics aligned with the brief: a NO on Q1/Q2 halts everything; Q3-Q6 only adjust scope; the user is asked in T-000 whether M2/M3 may start before the spike.
+- Required-check trap: path-filtered jobs would block PRs. CI now uses job-level conditions and one always-running aggregate job `ci-ok`.
+- Bootstrap exception narrowed to T-000..T-002; T-003, T-004, T-005, T-010 depend on T-002.
+- StaticFiles mount moved into T-035 so /join is served by the API origin in M3; api/agent Dockerfiles and compose moved to M3 (T-037); T-060 no longer depends on M7; M7 only adds the admin build stage (T-070) and Traefik/hardening (T-071).
+- Dev-only `web` channel added (T-030) so POST /v1/calls works before the Slack adapter.
+- Users route moved to T-040 (T-051 depends on it); `preset` field exists since T-022.
+- Oversized tickets split: T-022/T-024, T-030/T-039, T-035/T-038.
+- Spike page served over public HTTPS; join_url from PUBLIC_BASE_URL.
+- Smaller gaps: live captions source, retention env var, .env.example sync test, `blocked` status for T-082, `.project/backlog/` for follow-ups, pyright and eslint hooks, ownership of startup questions 4 and 5, scaffold lands through T-001/T-003.

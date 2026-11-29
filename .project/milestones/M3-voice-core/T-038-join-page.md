@@ -1,16 +1,16 @@
-# T-035 — Production /join page (Next.js static) with mic, level meter, mute, hangup, captions
+# T-038 — Production /join page: mic, level meter, mute, hangup, captions
 
 - **Milestone:** M3 · Phase 2 — Voice without Slack
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-031
-- **Branch:** `feat/t-035-join-page`
+- **Depends on:** T-031, T-035
+- **Branch:** `feat/t-038-join-page`
 - **Status:** todo
 
 ## Scope
-Creates the single admin/ Next.js scaffold (export config, config.json, generated API client, lint/typecheck, CI job) plus the /join page; T-050 builds on it. Key consumed only on click.
+livekit-client page; the join key is consumed only on click, never on load; captions from live transcription.
 
 ## Acceptance
-Page works from out/ without Node; key not consumed on load.
+Works from out/ without Node; key not consumed on load.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

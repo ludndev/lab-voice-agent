@@ -2,12 +2,12 @@
 
 - **Milestone:** M3 · Phase 2 — Voice without Slack
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-030, T-031, T-032
+- **Depends on:** T-031, T-032
 - **Branch:** `feat/t-033-agent-worker`
 - **Status:** todo
 
 ## Scope
-agent/worker.py (name voice-agent, explicit dispatch), end_call + get_current_time tools, French greeting with reason, interruptions, 10s-after-last-human end, max_duration warning. Read current livekit-agents docs; no code from memory. Pin the exact livekit-agents version; prove AgentSession + explicit dispatch with a hello run early. Model downloads (silero, turn detector) via download-files step.
+agent/worker.py (name voice-agent, explicit dispatch), end_call + get_current_time tools, French greeting with reason, interruptions, 10s-after-last-human end, max_duration warning. Read current livekit-agents docs; no code from memory. Pin the exact livekit-agents version; prove AgentSession + explicit dispatch with a hello run early. Model downloads (silero, turn detector) via download-files step. Publishes live transcription so /join captions can show it.
 
 ## Acceptance
 Tests without audio (tools, prompt, session end) using LiveKit testing utilities if documented.
