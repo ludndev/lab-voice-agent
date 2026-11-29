@@ -45,8 +45,8 @@ dev-admin: ## Run the admin UI with next dev (after T-035)
 test: ## Run backend tests
 	$(UV) pytest -q
 
-lint-backend: ## Lint backend only (ruff)
-	$(UV) ruff check . && $(UV) ruff format --check .
+lint-backend: ## Lint backend and scripts (ruff)
+	$(UV) ruff check . ../scripts && $(UV) ruff format --check . ../scripts
 
 lint: lint-backend ## Lint backend (ruff) and admin (eslint, tsc)
 	@if [ -f admin/package.json ]; then cd admin && pnpm lint && pnpm typecheck; else echo "skip admin lint (admin/ not present yet)"; fi

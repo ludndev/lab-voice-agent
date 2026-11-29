@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -99,6 +100,7 @@ async def test_callme_acks_then_calls_add_and_posts_call_block(config: Any, repo
 async def test_callme_falls_back_to_in_channel_response(config: Any, report: Any) -> None:
     client, ack, respond = make_client(), AsyncMock(), AsyncMock()
     client.chat_postMessage.side_effect = slack_error("channel_not_found")
+    respond.return_value = SimpleNamespace(status_code=404, body="channel_not_found")
     await spike.make_callme_handler(config, report)(
         ack=ack, command={**SLASH_COMMAND, "channel_id": "G222"}, client=client, respond=respond
     )
@@ -107,6 +109,10 @@ async def test_callme_falls_back_to_in_channel_response(config: Any, report: Any
     assert respond.await_args_list[-1].kwargs["blocks"] == [{"type": "call", "call_id": "R1"}]
     steps = [o["step"] for o in report.observations["q1_card_with_join_button"]]
     assert "respond_in_channel_fallback" in steps
+    fallback = report.observations["q1_card_with_join_button"][-1]
+    assert fallback["ok"] is False
+    assert fallback["status_code"] == 404
+    assert fallback["body"] == "channel_not_found"
 
 
 async def test_callme_reports_calls_add_failure(config: Any, report: Any) -> None:
@@ -139,9 +145,12 @@ async def test_call_rejected_is_recorded(report: Any) -> None:
 
 async def test_dm_path_opens_conversation_adds_call_and_posts(config: Any, report: Any) -> None:
     client = make_client()
-    assert await spike.start_dm_call(client, config, report, "U777", "demo") is True
+    assert await spike.start_dm_call(client, config, report, "U777", "U555", "demo") is True
     assert client.conversations_open.await_args_list[-1].kwargs == {"users": "U777"}
-    assert client.calls_add.await_args_list[-1].kwargs["users"] == [{"slack_id": "U777"}]
+    add = client.calls_add.await_args_list[-1].kwargs
+    assert add["users"] == [{"slack_id": "U777"}]
+    assert add["created_by"] == "U555"
+    assert add["created_by"] != add["users"][0]["slack_id"]
     assert client.chat_postMessage.await_args_list[-1].kwargs["channel"] == "D999"
     assert client.chat_postMessage.await_args_list[-1].kwargs["blocks"] == [
         {"type": "call", "call_id": "R1"}
@@ -152,7 +161,7 @@ async def test_dm_path_opens_conversation_adds_call_and_posts(config: Any, repor
 async def test_dm_path_failure_is_reported(config: Any, report: Any) -> None:
     client = make_client()
     client.chat_postMessage.side_effect = slack_error("channel_not_found")
-    assert await spike.start_dm_call(client, config, report, "U777") is False
+    assert await spike.start_dm_call(client, config, report, "U777", "U555") is False
     obs = report.observations["q4_app_initiated_dm"][0]
     assert obs == {**obs, "ok": False, "error": "channel_not_found"}
 
@@ -165,13 +174,65 @@ async def test_end_created_calls(report: Any) -> None:
     assert client.calls_end.await_count == 2
 
 
-def test_report_json_covers_six_questions_without_tokens(tmp_path: Path) -> None:
+def test_report_json_covers_six_questions(tmp_path: Path) -> None:
     path = tmp_path / "results.json"
     rep = spike.SpikeReport(path=path)
     rep.record("q5_call_rejected_socket_mode", received=True)
     data = json.loads(path.read_text())
     assert len(data["questions"]) == 6
-    assert "xox" not in path.read_text()
+
+
+def test_report_never_contains_token_shaped_values(tmp_path: Path) -> None:
+    path = tmp_path / "results.json"
+    rep = spike.SpikeReport(path=path)
+    fake_bot = "xox" + "b-123456-abcdef"  # built at runtime: not a real token
+    fake_app = "xa" + "pp-1-A0B-123-deadbeef"
+    rep.meta["oops"] = fake_bot
+    rep.record("q6_free_or_sandbox_workspace", error=f"bad {fake_app} token")
+    text = path.read_text()
+    assert not re.search(r"xox[a-z]-|xapp-", text)
+    assert "[redacted-token]" in text
+
+
+async def test_callme_invites_second_account_when_configured(report: Any) -> None:
+    cfg = spike.SpikeConfig(public_base_url="https://lab.example.test", invitee_id="U999")
+    client = make_client()
+    await spike.make_callme_handler(cfg, report)(
+        ack=AsyncMock(), command=SLASH_COMMAND, client=client, respond=AsyncMock()
+    )
+    add = client.calls_add.await_args_list[-1].kwargs
+    assert add["created_by"] == "U111"
+    assert add["users"] == [{"slack_id": "U999"}]
+    assert report.observations["q3_mobile_notification"][0]["caller_is_invitee"] is False
+
+
+async def test_same_creator_and_invitee_is_flagged(config: Any, report: Any) -> None:
+    await spike.make_callme_handler(config, report)(
+        ack=AsyncMock(), command=SLASH_COMMAND, client=make_client(), respond=AsyncMock()
+    )
+    assert report.observations["q3_mobile_notification"][0]["caller_is_invitee"] is True
+
+
+async def test_end_call() -> None:
+    client = make_client()
+    assert await spike.end_call(client, "R1") is True
+    client.calls_end.assert_awaited_once_with(id="R1", duration=0)
+    client.calls_end.side_effect = slack_error("inactive_call")
+    assert await spike.end_call(client, "R1") is False
+
+
+def test_parse_args_from_and_end() -> None:
+    args = spike.parse_args(["--dm", "U1", "--from", "U2", "--listen"])
+    assert (args.dm, args.caller, args.listen) == ("U1", "U2", True)
+    assert spike.parse_args(["--end", "R9"]).end == "R9"
+
+
+def test_config_reads_caller_and_invitee_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://a.example.test")
+    monkeypatch.setenv("SPIKE_CALLER_ID", "U1")
+    monkeypatch.setenv("SPIKE_INVITEE_ID", "U2")
+    cfg = spike.SpikeConfig.from_env()
+    assert (cfg.caller_id, cfg.invitee_id) == ("U1", "U2")
 
 
 def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -182,9 +243,10 @@ def test_config_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         spike.SpikeConfig.from_env()
 
 
-def test_build_app_registers_listeners(config: Any, report: Any) -> None:
+def test_build_app_registers_callme_and_call_rejected(config: Any, report: Any) -> None:
     app = spike.build_app(config, report, "xoxb-test")
-    assert app is not None
+    names = {getattr(ls.ack_function, "__name__", "") for ls in app._async_listeners}
+    assert names == {"callme", "call_rejected"}
 
 
 def test_manifest_is_valid_and_matches_spec() -> None:

@@ -20,33 +20,44 @@ Dans `.env` (jamais commité) :
 SLACK_BOT_TOKEN=xoxb-...
 SLACK_APP_TOKEN=xapp-...
 PUBLIC_BASE_URL=https://<ton-domaine-public-https>
+# Compte B (le second compte, l'invité) pour /callme ; voir la section 4
+SPIKE_INVITEE_ID=U0BBBBBBB
+# Compte A (créateur de l'appel) pour --dm
+SPIKE_CALLER_ID=U0AAAAAAA
 ```
-
 `PUBLIC_BASE_URL` doit être une URL HTTPS publique qui sert la page `/join/` (voir T-011 ; tunnel type cloudflared ou ngrok). Le script construit `join_url = <PUBLIC_BASE_URL>/join/?id=<id>&k=spike`. Il charge les variables du shell : exporte-les, par exemple `set -a; . ./.env; set +a`.
 
 ## 3. Lancer le spike
 
 ```
 make slack-spike                                  # écoute /callme (Ctrl+C = écrit le rapport et termine les appels)
-uv --directory backend run python ../scripts/slack_spike.py --dm U0123ABCD   # appel sortant, sans slash command (Q4), puis quitte
-uv --directory backend run python ../scripts/slack_spike.py --dm U0123ABCD --listen   # idem, puis reste connecté (pour call_rejected, Q5)
+uv --directory backend run python ../scripts/slack_spike.py --dm U0BBBBBBB --from U0AAAAAAA            # appel sortant, sans slash command (Q4), puis quitte
+uv --directory backend run python ../scripts/slack_spike.py --dm U0BBBBBBB --from U0AAAAAAA --listen   # idem, puis reste connecté (call_rejected, Q5)
+uv --directory backend run python ../scripts/slack_spike.py --end R0123ABCD                            # termine un appel resté actif (calls.end)
 ```
 
-Dans Slack : tape `/callme point rapide` dans un canal public, un canal privé et un DM avec le bot (invite le bot dans le canal : `/invite @Voicelab`). Le script journalise chaque observation et réécrit `docs/spike-results.json` à chaque événement. Ce fichier ne contient aucun secret : tu peux le commiter dans la PR de preuves.
+`--dm B` invite B et ouvre le DM avec lui ; `--from A` est le `created_by` envoyé à `calls.add` (obligatoire avec un jeton bot). Sans `--listen`, le script quitte et **l'appel reste actif** dans Slack : il affiche la commande `--end <call_id>` à lancer pour le terminer.
+
+**Important pour Q3 et Q5 : créateur et invité doivent être deux comptes différents.** Si la même personne est `created_by` et invitée, Slack ne la notifie probablement pas et ne lui propose pas de refuser : on obtiendrait de faux NON. Utilise un second compte (B) sur un second appareil.
+
+- Slash command : le demandeur (celui qui tape `/callme`) est toujours le créateur. Pour inviter un autre compte, renseigne `SPIKE_INVITEE_ID` (B) ; sans cette variable, le demandeur est aussi l'invité (le script le signale par un avertissement et `caller_is_invitee: true` dans le rapport : résultats Q3/Q5 non fiables).
+- `--dm` : `--from` (ou `SPIKE_CALLER_ID`) est obligatoire.
+
+Dans Slack : tape `/callme point rapide` dans un canal public, un canal privé et un DM avec le bot (invite le bot dans le canal : `/invite @Voicelab`). Le script journalise chaque observation et réécrit `docs/spike-results.json` à chaque événement. Ce fichier ne contient aucun jeton (toute valeur de la forme `xox...-` / `xapp-...` est masquée avant écriture), mais il contient des identifiants de workspace, d'utilisateurs et de canaux (`T...`, `U...`, `C...`, `D...`) : **remplace-les par des valeurs fictives avant de le commiter** dans la PR de preuves.
 
 Un seul process à la fois : une deuxième instance ouvrirait une deuxième connexion Socket Mode et Slack répartirait les événements entre les deux.
 
 ## 4. Les 6 questions
 
-Pour chacune : ce qu'il faut observer, ce que le script enregistre dans `docs/spike-results.json` (clé `questions.<clé>`), et où écrire la réponse. Réponse = OUI / NON / PARTIEL + commentaire.
+Pour chacune : ce qu'il faut observer, ce que le script enregistre dans `docs/spike-results.json` (clé `questions.<clé>`), et où écrire la réponse. Réponse = OUI / NON / PARTIEL + commentaire. **Q3 et Q5 se testent avec un invité différent du créateur** (compte B, voir section 3).
 
 | # | Question | À observer | Ce que le code enregistre | Réponse (à remplir) |
 | --- | --- | --- | --- | --- |
-| 1 | La carte d'appel s'affiche-t-elle avec un bouton pour rejoindre, dans un canal et dans un DM ? | Après `/callme` : une carte « appel » avec bouton Join apparaît-elle ? Dans canal public, canal privé, DM avec le bot, DM multi-personnes. Le repli `in_channel` a-t-il servi ? | `q1_card_with_join_button` : résultat de `calls.info`, de `chat.postMessage` (ok/erreur, type de conversation), repli `respond_in_channel_fallback` | |
+| 1 | La carte d'appel s'affiche-t-elle avec un bouton pour rejoindre, dans un canal et dans un DM ? | Après `/callme` : une carte « appel » avec bouton Join apparaît-elle ? Dans canal public, canal privé, DM avec le bot, DM multi-personnes. Le repli `in_channel` a-t-il servi ? | `q1_card_with_join_button` : résultat de `calls.info`, de `chat.postMessage` (ok/erreur, type de conversation), repli `respond_in_channel_fallback` avec le `status_code` et le corps réels renvoyés par Slack | |
 | 2 | Le clic ouvre-t-il bien la `join_url` dans le navigateur ? | Clique sur le bouton : la page `/join/?id=...&k=spike` s'ouvre-t-elle dans le navigateur (bureau et mobile) ? Slack ouvre-t-il un navigateur externe ou une fenêtre interne ? | `q2_join_url_opens_browser` : `join_url` envoyée et `join_url` renvoyée par `calls.add` | |
-| 3 | L'invité (`users=[slack_id]`) reçoit-il une notification mobile, ou seulement la carte ? | Utilise un second compte sur mobile : notification push, sonnerie, ou simple message ? | `q3_mobile_notification` : liste `users` envoyée à `calls.add` | |
+| 3 | L'invité (`users=[slack_id]`) reçoit-il une notification mobile, ou seulement la carte ? | Compte B (invité, différent du créateur A) sur mobile : notification push, sonnerie, ou simple message ? | `q3_mobile_notification` : liste `users`, `created_by` et `caller_is_invitee` envoyés à `calls.add` | |
 | 4 | L'app peut-elle créer l'appel seule (DM, sans que l'utilisateur ait tapé `/callme`) ? | Lance `--dm U...` : la carte arrive-t-elle dans le DM ? Quelle erreur sinon ? | `q4_app_initiated_dm` : `ok`, `dm_channel_id`, `call_id` ou le code d'erreur Slack | |
-| 5 | `call_rejected` arrive-t-il en Socket Mode ? | Avec `--dm U... --listen`, l'invité clique sur Refuser/Decline sur la carte : le log affiche-t-il l'événement ? Teste aussi dans un canal. | `q5_call_rejected_socket_mode` : `received`, `call_id`, `user_id`, `channel_id`, `external_unique_id` | |
+| 5 | `call_rejected` arrive-t-il en Socket Mode ? | Avec `--dm U... --listen`, l'invité B (différent du créateur A) clique sur Refuser/Decline sur la carte : le log affiche-t-il l'événement ? Teste aussi dans un canal. | `q5_call_rejected_socket_mode` : `received`, `call_id`, `user_id`, `channel_id`, `external_unique_id` | |
 | 6 | Un workspace gratuit ou sandbox suffit-il ? | Plan du workspace utilisé (gratuit, Pro, sandbox développeur) ; toute erreur liée au plan ou à l'enterprise. | `q6_free_or_sandbox_workspace` : `auth.test` (team, enterprise) et erreurs d'API ; `meta.workspace` | |
 
 Décision : Q1 **et** Q2 = OUI => on continue. Q1 ou Q2 = NON => stop et rapport. Q3 à Q6 ajustent seulement le périmètre (voir `docs/spec/build-brief.md`, section 2).
@@ -66,8 +77,8 @@ Décision : Q1 **et** Q2 = OUI => on continue. Q1 ou Q2 = NON => stop et rapport
 
 - `calls.add` avec un jeton bot : `created_by` est obligatoire hors jeton utilisateur ; le script y met le demandeur. Si Slack refuse (`invalid_created_by`, `not_authorized`), c'est un résultat à noter.
 - La page de l'événement `call_rejected` précise qu'il n'est émis que pour un appel partagé en DM et déplié grâce à `link_shared`. Le brief demande de ne pas s'abonner à `link_shared` tant que la Phase 0 ne montre pas qu'il est nécessaire : si Q5 est NON dans ce montage, note-le, c'est probablement la cause.
-- Un `calls.add` appelé sans `users` ou avec des utilisateurs inconnus renvoie `user_not_found`.
-- Le script appelle `calls.end` en quittant, pour ne pas laisser d'appels ouverts.
+- Le scope `users:read` est demandé par le manifest mais **le spike ne l'utilise pas** ; il sert à la recherche d'utilisateurs de l'adaptateur (T-040).
+- Le script appelle `calls.end` sur les appels créés quand on le quitte avec Ctrl+C (mode écoute). En mode `--dm` sans `--listen`, l'appel reste actif : utilise `--end`.
 
 ## 7. Documentation consultée (2026-11-29)
 
