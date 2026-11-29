@@ -18,7 +18,7 @@ install-backend: ## Install backend dependencies only (uv)
 	uv --directory backend sync --frozen
 
 install: install-backend ## Install backend (uv) and admin (pnpm) dependencies
-	@if [ -f admin/package.json ]; then cd admin && pnpm install --frozen-lockfile; else echo "skip admin install (admin/ not present yet)"; fi
+	cd admin && pnpm install --frozen-lockfile
 
 env: ## Create .env from .env.example (never overwrites)
 	@test -f .env && echo ".env already exists" || (cp .env.example .env && echo ".env created: fill in secrets")
@@ -37,8 +37,8 @@ dev-api: ## Run the API with auto-reload
 dev-agent: ## Run the LiveKit agent worker in dev mode (after T-033)
 	@if [ -f backend/src/voicelab/agent/worker.py ]; then $(UV) python -m voicelab.agent.worker dev; else echo "skip (agent not present yet)"; fi
 
-dev-admin: ## Run the admin UI with next dev (after T-035)
-	@if [ -f admin/package.json ]; then cd admin && pnpm dev; else echo "skip (admin/ not present yet)"; fi
+dev-admin: ## Run the admin UI with next dev (http://localhost:3000, API on 8000: set apiBaseUrl in admin/public/config.json)
+	cd admin && pnpm dev
 
 ##@ Database
 .PHONY: migrate
@@ -46,15 +46,18 @@ migrate: ## Apply Alembic migrations (alembic upgrade head, DATABASE_URL from .e
 	$(UV) alembic upgrade head
 
 ##@ Quality
-.PHONY: test lint lint-backend format typecheck check secrets pre-commit
+.PHONY: test test-admin lint lint-backend format typecheck check secrets pre-commit
 test: ## Run backend tests
 	$(UV) pytest -q
 
 lint-backend: ## Lint backend and scripts (ruff)
 	$(UV) ruff check . ../scripts && $(UV) ruff format --check . ../scripts
 
+test-admin: ## Run the admin unit tests (vitest)
+	cd admin && pnpm test
+
 lint: lint-backend ## Lint backend (ruff) and admin (eslint, tsc)
-	@if [ -f admin/package.json ]; then cd admin && pnpm lint && pnpm typecheck; else echo "skip admin lint (admin/ not present yet)"; fi
+	cd admin && pnpm lint && pnpm typecheck
 
 format: ## Auto-format backend code
 	$(UV) ruff check --fix . && $(UV) ruff format .
@@ -62,7 +65,7 @@ format: ## Auto-format backend code
 typecheck: ## Type-check backend (pyright)
 	$(UV) pyright
 
-check: lint typecheck test openapi-check secrets ## Everything CI runs (lint, types, tests, openapi, secrets)
+check: lint typecheck test test-admin openapi-check secrets ## Everything CI runs (lint, types, tests, openapi, secrets)
 
 secrets: ## Scan the full git history for secrets (what CI runs; the default hook only scans staged files)
 	$(UV) pre-commit run gitleaks-full --hook-stage manual --all-files --config ../.pre-commit-config.yaml
@@ -78,15 +81,17 @@ openapi: ## Export openapi.json at repo root
 openapi-check: ## Fail if openapi.json is stale
 	@if [ -f scripts/export_openapi.py ]; then $(UV) python ../scripts/export_openapi.py --check; else echo "skip (scripts/export_openapi.py not present yet)"; fi
 
-regen: openapi ## Regenerate all generated contract files (after a rebase; T-035 adds gen-api)
+regen: ## Regenerate all generated contract files: openapi.json, then the TypeScript client (after a rebase)
+	$(MAKE) openapi
+	$(MAKE) gen-api
 
-gen-api: ## Regenerate the TypeScript API client from openapi.json (after T-035)
-	@if [ -f admin/package.json ]; then cd admin && pnpm gen:api; else echo "skip (admin/ not present yet)"; fi
+gen-api: ## Regenerate admin/src/api/schema.d.ts from openapi.json (openapi-typescript)
+	cd admin && pnpm gen:api
 
 ##@ Admin UI
 .PHONY: build-admin
-build-admin: ## Build the static admin export (admin/out) (after T-035)
-	@if [ -f admin/package.json ]; then cd admin && pnpm build; else echo "skip (admin/ not present yet)"; fi
+build-admin: ## Build the static admin export (admin/out), served by the API on /admin/ and /join/
+	cd admin && pnpm build
 
 ##@ Docker
 .PHONY: livekit-dev build up down logs ps up-local down-local pull-models
@@ -131,5 +136,5 @@ join-test: ## Phase 0: serve the throwaway join test page on http://localhost:80
 	$(UV) python ../scripts/serve_join_test.py
 
 clean: ## Remove caches and build output
-	rm -rf admin/out admin/.next backend/.pytest_cache backend/.ruff_cache .ruff_cache
+	rm -rf admin/out admin/.next admin/tsconfig.tsbuildinfo backend/.pytest_cache backend/.ruff_cache .ruff_cache
 	find backend -name __pycache__ -type d -prune -exec rm -rf {} +

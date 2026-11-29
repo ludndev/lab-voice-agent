@@ -46,7 +46,7 @@ make check     # lint, typecheck, tests, openapi-check : ce que fait la CI
 
 ## Fichiers sensibles aux conflits
 
-`openapi.json`, `admin/src/api/schema.d.ts` et `uv.lock` ne sont jamais fusionnés à la main : après un rebase, les régénérer (`make regen`, `uv lock`). Une PR à la fois dans cette zone. Les routeurs de l'API sont déclarés dans un seul fichier de registre (`voicelab/api/registry.py`) : un ticket y ajoute une ligne et ne modifie pas `main.py`. Une fois le client TypeScript en place (T-035), toute PR qui change une route backend régénère aussi `admin/src/api/schema.d.ts`.
+`openapi.json`, `admin/src/api/schema.d.ts` et `uv.lock` ne sont jamais fusionnés à la main : après un rebase, les régénérer (`make regen`, `uv lock`). Une PR à la fois dans cette zone. Les routeurs de l'API sont déclarés dans un seul fichier de registre (`voicelab/api/registry.py`) : un ticket y ajoute une ligne et ne modifie pas `main.py`. Le client TypeScript est en place (T-035) : toute PR qui change une route backend régénère aussi `admin/src/api/schema.d.ts`.
 
 ## Statut des tickets
 

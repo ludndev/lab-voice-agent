@@ -51,7 +51,7 @@ L'application n'envoie aucun en-tête `Content-Security-Policy` (ni autre en-tê
 ```
 make openapi        # écrit openapi.json
 make openapi-check  # échoue (code 1) s'il est périmé ou absent, avec un résumé du diff
-make regen          # tous les fichiers générés (aujourd'hui : openapi ; T-035 ajoutera gen-api)
+make regen          # tous les fichiers générés : openapi.json puis admin/src/api/schema.d.ts (gen-api)
 ```
 
 Le script construit l'application avec des réglages fixés dans le code (aucun `.env`, aucun secret, SQLite en mémoire jamais ouverte) : ni base de données, ni migration, ni réseau. La sortie est déterministe : clés triées, indentation de 2 espaces, saut de ligne final, sans date ni chemin absolu ; `info.version` est la version du paquet `voicelab`. Il fonctionne depuis n'importe quel répertoire courant.
@@ -60,7 +60,7 @@ Le script construit l'application avec des réglages fixés dans le code (aucun 
 
 ### Ordre d'enregistrement (montage `StaticFiles`)
 
-Le montage `StaticFiles` de l'admin (T-035, `main.mount_static`) attrapera tous les chemins : il devra être enregistré **après** les routeurs, sinon il masquera `/scalar` et `/openapi.json`. Aujourd'hui `mount_static` est un crochet vide ; `create_app` l'appelle déjà après la boucle `include_router` : T-035 ne devra pas le déplacer avant.
+Le montage `StaticFiles` de l'admin (T-035, `voicelab.api.static.mount_static`) attrape tous les chemins : il est enregistré **après** les routeurs, sinon il masquerait `/scalar` et `/openapi.json`. `create_app` l'appelle après la boucle `include_router` et un test vérifie qu'il est la dernière route. Un montage ne figure pas dans l'OpenAPI. Détails : [admin-scaffold.md](admin-scaffold.md).
 
 Les routes publiques (`/healthz`, `/readyz`) déclarent `security: []` dans le schéma : Les clients générés et le document OpenAPI en tiennent compte (pas de clé Bearer). Scalar, lui, ne le respecte pas tant que `preferredSecurityScheme` est défini : son bouton « Test Request » envoie la clé Bearer saisie même sur ces routes. La clé n'atteint que l'origine de l'API, aucun tiers ; mais une future route publique (join, webhook LiveKit) ne doit pas compter sur Scalar pour omettre la clé.
 

@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     cors_origins: CommaSeparated = []
     transcript_retention_days: int = Field(default=30, ge=0)
+    # Directory of the admin static export; empty = <repo>/admin/out (T-035).
+    admin_dist_dir: str = ""
 
     # Slack
     slack_bot_token: SecretStr = SecretStr("")

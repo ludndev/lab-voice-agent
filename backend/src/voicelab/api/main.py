@@ -25,6 +25,7 @@ from fastapi.routing import APIRoute
 from voicelab.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
 from voicelab.api.middleware import RequestLogMiddleware
 from voicelab.api.registry import ROUTERS
+from voicelab.api.static import mount_static
 from voicelab.core.config import Settings, get_settings
 from voicelab.core.db import create_engine, create_session_factory
 from voicelab.core.logs import configure_logging
@@ -46,14 +47,6 @@ log = structlog.get_logger("voicelab.api")
 def generate_operation_id(route: APIRoute) -> str:
     """Stable camelCase operationId from the handler name (`list_calls` -> `listCalls`)."""
     return re.sub(r"_([a-z0-9])", lambda m: m.group(1).upper(), route.name)
-
-
-def mount_static(app: FastAPI) -> None:
-    """Hook for the admin static export (T-035, served by T-053).
-
-    The `StaticFiles` mount at `/` catches every path, so it must be registered after all
-    routers: add it here, never before the `include_router` loop in `create_app`.
-    """
 
 
 def _use_problem_media_type(app: FastAPI) -> None:
@@ -129,7 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     for router in ROUTERS:
         app.include_router(router)
-    mount_static(app)  # always after the routers
+    mount_static(app, settings)  # catches every path: always after the routers
     _use_problem_media_type(app)
     return app
 
