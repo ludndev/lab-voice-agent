@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-030, T-039
 - **Branch:** `feat/t-031-calls-routes-webhooks`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Routes + signature-verified /webhooks/livekit (participant_joined/left, room_finished), channel-sync hooks via Channel interface.

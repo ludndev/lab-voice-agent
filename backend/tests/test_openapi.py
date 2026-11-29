@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "export_openapi.py"
 COMMITTED = REPO_ROOT / "openapi.json"
 HTTP_METHODS = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
+# Public operations under /v1 (one-time join key in the body instead of the bearer token).
+PUBLIC_V1 = {("post", "/v1/calls/{call_id}/join")}
 CAMEL_CASE = re.compile(r"^[a-z][a-zA-Z0-9]*$")
 
 
@@ -103,6 +105,9 @@ def test_v1_operations_declare_bearer_and_problem_responses(schema: dict[str, An
     v1 = [(m, p, o) for m, p, o in operations(schema) if p.startswith("/v1/")]
     assert v1
     for method, path, operation in v1:
+        if (method, path) in PUBLIC_V1:
+            assert operation["security"] == []
+            continue
         assert {"AdminBearer": []} in operation["security"], f"{method} {path}"
         for status in ("401", "422"):
             content = operation["responses"][status]["content"]
@@ -114,7 +119,7 @@ def test_public_operations_declare_empty_security(schema: dict[str, Any]) -> Non
     # Explicit `security: []` (not a missing key): honoured by generated clients and the
     # document. Scalar with `preferredSecurityScheme` still sends the key there (same origin).
     public = {p for _, p, o in operations(schema) if o.get("security") == []}
-    assert public == {"/healthz", "/readyz"}
+    assert public == {"/healthz", "/readyz", "/v1/calls/{call_id}/join", "/webhooks/livekit"}
     assert all("security" in o for _, _, o in operations(schema))
 
 

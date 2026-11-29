@@ -68,6 +68,120 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List calls
+         * @description Newest first. The cursor is the id of the last item, so calls created meanwhile never
+         *     shift or repeat the following pages.
+         */
+        get: operations["listCalls"];
+        put?: never;
+        /**
+         * Start an outgoing call
+         * @description Creates the call (`ringing`), its LiveKit room and agent dispatch, registers it on the
+         *     channel and posts the call card (a direct message when `conversation_id` is `null`).
+         *     The call becomes `missed` after 60 seconds without a join. The `join_url` is the only
+         *     place the join key appears.
+         */
+        post: operations["createCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{call_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a call with its events, transcript and latency
+         * @description Events and transcript turns are ordered by time. `latency` comes from `turn.latency`
+         *     events (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`).
+         */
+        get: operations["getCall"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{call_id}/hangup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hang up a call
+         * @description `ringing` becomes `missed` (event `call.cancelled`), `active` becomes `completed`
+         *     (event `call.hangup`). The room and the channel call are closed in the background.
+         *     Idempotent: a call that is already finished is returned unchanged with `200`.
+         */
+        post: operations["hangupCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{call_id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Exchange a one-time join key for a LiveKit token
+         * @description Public (no bearer token): the join key in the body is the credential, consumed
+         *     atomically. The call stays `ringing` until LiveKit reports the participant. Rate limited
+         *     per client address and per call (in memory, per process). Never cached.
+         */
+        post: operations["joinCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/calls/{call_id}/transcript": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete the transcript of a call
+         * @description Removes every transcript turn. Idempotent (`204` again when nothing is left). An event
+         *     `transcript.deleted` records the number of turns, never their text.
+         */
+        delete: operations["deleteTranscript"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -181,6 +295,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/livekit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a LiveKit webhook
+         * @description Handles `participant_joined` (call becomes `active`), `participant_left` (call
+         *     `completed`) and `room_finished`. Other events, agent participants, unknown rooms and
+         *     unknown identities are acknowledged and ignored. Replays and duplicates are no-ops.
+         */
+        post: operations["receiveLivekitWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -273,6 +409,185 @@ export interface components {
             version: string;
         };
         /**
+         * CallCreated
+         * @example {
+         *       "channel": "slack",
+         *       "channel_call_id": "R0123456789",
+         *       "created_at": "2026-01-01T10:00:00Z",
+         *       "duration_s": 120,
+         *       "ended_at": "2026-01-01T10:02:20Z",
+         *       "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+         *       "reason": "Point sur le budget",
+         *       "started_at": "2026-01-01T10:00:20Z",
+         *       "status": "completed",
+         *       "user_id": "U024BE7LH"
+         *     }
+         */
+        CallCreated: {
+            /** Channel */
+            channel: string;
+            /** Channel Call Id */
+            channel_call_id: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Duration S
+             * @description Whole seconds; `null` until the call ends.
+             */
+            duration_s: number | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Join Url
+             * @description One-time join link (valid 5 minutes). Returned ONLY here: never stored, never logged. The response is `Cache-Control: no-store`.
+             */
+            join_url: string;
+            /** Reason */
+            reason: string | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["CallStatus"];
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * CallDetail
+         * @example {
+         *       "channel": "slack",
+         *       "channel_call_id": "R0123456789",
+         *       "created_at": "2026-01-01T10:00:00Z",
+         *       "duration_s": 120,
+         *       "ended_at": "2026-01-01T10:02:20Z",
+         *       "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+         *       "reason": "Point sur le budget",
+         *       "started_at": "2026-01-01T10:00:20Z",
+         *       "status": "completed",
+         *       "user_id": "U024BE7LH"
+         *     }
+         */
+        CallDetail: {
+            /** Channel */
+            channel: string;
+            /** Channel Call Id */
+            channel_call_id: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Duration S
+             * @description Whole seconds; `null` until the call ends.
+             */
+            duration_s: number | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Events */
+            events: components["schemas"]["CallEventOut"][];
+            /** Id */
+            id: string;
+            latency: components["schemas"]["LatencyOut"];
+            /** Reason */
+            reason: string | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["CallStatus"];
+            /** Transcript */
+            transcript: components["schemas"]["TranscriptTurnOut"][];
+            /** User Id */
+            user_id: string;
+        };
+        /** CallEventOut */
+        CallEventOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Id */
+            id: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Type */
+            type: string;
+        };
+        /**
+         * CallList
+         * @example {
+         *       "items": []
+         *     }
+         */
+        CallList: {
+            /** Items */
+            items: components["schemas"]["CallOut"][];
+            /**
+             * Next Cursor
+             * @description Opaque cursor for the next (older) page, `null` on the last page.
+             */
+            next_cursor: string | null;
+        };
+        /**
+         * CallOut
+         * @description A call. Never contains a join key or a join URL.
+         * @example {
+         *       "channel": "slack",
+         *       "channel_call_id": "R0123456789",
+         *       "created_at": "2026-01-01T10:00:00Z",
+         *       "duration_s": 120,
+         *       "ended_at": "2026-01-01T10:02:20Z",
+         *       "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+         *       "reason": "Point sur le budget",
+         *       "started_at": "2026-01-01T10:00:20Z",
+         *       "status": "completed",
+         *       "user_id": "U024BE7LH"
+         *     }
+         */
+        CallOut: {
+            /** Channel */
+            channel: string;
+            /** Channel Call Id */
+            channel_call_id: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Duration S
+             * @description Whole seconds; `null` until the call ends.
+             */
+            duration_s: number | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Id */
+            id: string;
+            /** Reason */
+            reason: string | null;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["CallStatus"];
+            /** User Id */
+            user_id: string;
+        };
+        /**
+         * CallStatus
+         * @enum {string}
+         */
+        CallStatus: "ringing" | "active" | "completed" | "missed" | "rejected" | "failed";
+        /**
          * ChannelStatus
          * @example {
          *       "connected": true,
@@ -297,6 +612,42 @@ export interface components {
              * @description Channel name, e.g. `slack`.
              */
             name: string;
+        };
+        /**
+         * CreateCallRequest
+         * @description Start an outgoing call to a channel user.
+         * @example {
+         *       "channel": "slack",
+         *       "reason": "Point sur le budget",
+         *       "user_id": "U024BE7LH"
+         *     }
+         * @example {
+         *       "channel": "slack",
+         *       "conversation_id": "C024BE91L",
+         *       "user_id": "U024BE7LH"
+         *     }
+         */
+        CreateCallRequest: {
+            /**
+             * Channel
+             * @description Channel name, e.g. `slack` or `web`.
+             */
+            channel: string;
+            /**
+             * Conversation Id
+             * @description Where to post the card. `null`: a direct message to the user.
+             */
+            conversation_id?: string | null;
+            /**
+             * Reason
+             * @description Why the agent calls; announced on arrival. Plain text, one line.
+             */
+            reason?: string | null;
+            /**
+             * User Id
+             * @description Identifier of the user on the channel.
+             */
+            user_id: string;
         };
         /**
          * EffectiveProvider
@@ -337,6 +688,68 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /**
+         * JoinRequest
+         * @example {
+         *       "key": "<key>"
+         *     }
+         */
+        JoinRequest: {
+            /**
+             * Key
+             * @description The `k` value of the join link. Single use.
+             */
+            key: string;
+        };
+        /**
+         * JoinResponse
+         * @example {
+         *       "expires_in": 300,
+         *       "identity": "user-01JABCDEFGHJKMNPQRSTVWXYZ0",
+         *       "livekit_url": "wss://livekit.example.com",
+         *       "room": "call-01JABCDEFGHJKMNPQRSTVWXYZ0",
+         *       "token": "<livekit access token>"
+         *     }
+         */
+        JoinResponse: {
+            /**
+             * Expires In
+             * @description Seconds during which the token can start a connection.
+             */
+            expires_in: number;
+            /** Identity */
+            identity: string;
+            /**
+             * Livekit Url
+             * @description WebSocket URL of the LiveKit server for browsers.
+             */
+            livekit_url: string;
+            /** Room */
+            room: string;
+            /**
+             * Token
+             * @description LiveKit access token (microphone only). Never log it.
+             */
+            token: string;
+        };
+        /**
+         * LatencyOut
+         * @description Derived from the `turn.latency` events (written by the agent). Empty when absent.
+         */
+        LatencyOut: {
+            /** Avg Llm First Token Ms */
+            avg_llm_first_token_ms: number | null;
+            /** Avg Stt Ms */
+            avg_stt_ms: number | null;
+            /** Avg Tts First Byte Ms */
+            avg_tts_first_byte_ms: number | null;
+            /** Interrupted Count */
+            interrupted_count: number;
+            /** Turn Count */
+            turn_count: number;
+            /** Turns */
+            turns: components["schemas"]["TurnLatencyOut"][];
         };
         /** LiveKitStatus */
         LiveKitStatus: {
@@ -671,6 +1084,44 @@ export interface components {
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
         };
+        /** TranscriptTurnOut */
+        TranscriptTurnOut: {
+            /**
+             * At Ms
+             * @description Milliseconds since the call became active.
+             */
+            at_ms: number;
+            /**
+             * Role
+             * @description `user` or `agent`.
+             */
+            role: string;
+            /** Text */
+            text: string;
+        };
+        /** TurnLatencyOut */
+        TurnLatencyOut: {
+            /** Interrupted */
+            interrupted: boolean;
+            /** Llm First Token Ms */
+            llm_first_token_ms: number | null;
+            /** Stt Ms */
+            stt_ms: number | null;
+            /** Tts First Byte Ms */
+            tts_first_byte_ms: number | null;
+            /** Turn */
+            turn: number;
+        };
+        /**
+         * WebhookAck
+         * @example {
+         *       "ok": true
+         *     }
+         */
+        WebhookAck: {
+            /** Ok */
+            ok: boolean;
+        };
     };
     responses: never;
     parameters: never;
@@ -799,6 +1250,318 @@ export interface operations {
                 };
             };
             /** @description Profile missing (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`code`: `validation_error`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    listCalls: {
+        parameters: {
+            query?: {
+                /** @description Page size. */
+                limit?: number;
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string | null;
+                /** @description Only these statuses (repeatable). */
+                status?: components["schemas"]["CallStatus"][] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallList"];
+                };
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`validation_error`, `invalid_cursor`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    createCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallCreated"];
+                };
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description User not allowed (`user_not_allowed`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`validation_error`) or unknown channel (`unknown_channel`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The channel failed (`channel_failed`); the call is recorded as `failed`. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Room or agent dispatch failed (`room_failed`, `dispatch_failed`); the call is recorded as `failed`. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    getCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallDetail"];
+                };
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unknown call (`call_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`code`: `validation_error`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    hangupCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallOut"];
+                };
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unknown call (`call_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`code`: `validation_error`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    joinCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinResponse"];
+                };
+            };
+            /** @description The key is unknown, used, expired, or the call is over (`join_gone`, always the same answer). */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Malformed body (`validation_error`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Too many attempts (`too_many_requests`); see `Retry-After`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    deleteTranscript: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Unknown call (`call_not_found`). */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1056,6 +1819,69 @@ export interface operations {
             };
             /** @description Validation error (`code`: `validation_error`). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    receiveLivekitWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description LiveKit `WebhookEvent` as JSON, content type `application/webhook+json`. The `Authorization` header (no `Bearer` prefix) is a JWT signed with the LiveKit API secret whose `sha256` claim is the base64 SHA-256 of the raw body; any other value is refused with `401`. */
+        requestBody: {
+            content: {
+                "application/webhook+json": {
+                    createdAt?: string;
+                    /** @example participant_joined */
+                    event?: string;
+                    id?: string;
+                    participant?: {
+                        identity?: string;
+                    };
+                    room?: {
+                        name?: string;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookAck"];
+                };
+            };
+            /** @description Valid signature, malformed payload (`invalid_payload`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Missing or invalid signature (`unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Body over 64 KiB (`payload_too_large`). */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

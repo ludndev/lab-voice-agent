@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from voicelab.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
 from voicelab.api.middleware import RequestLogMiddleware
+from voicelab.api.ratelimit import JoinRateLimits
 from voicelab.api.registry import ROUTERS
 from voicelab.api.static import mount_static
 from voicelab.channels.web import register_web_channel
@@ -35,6 +36,7 @@ from voicelab.core.logs import configure_logging
 from voicelab.core.migrations import run_migrations
 from voicelab.core.models import utcnow
 from voicelab.core.seed import seed_defaults
+from voicelab.core.services.calls import CallService
 from voicelab.core.services.lifecycle import CallLifecycle, sweep_stale_calls
 from voicelab.core.services.livekit import LiveKitRoomManager, RealLiveKitClient
 
@@ -130,6 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             lifecycle = CallLifecycle(session_factory, channels, rooms)
             app.state.rooms = rooms
             app.state.lifecycle = lifecycle
+            app.state.calls = CallService(
+                session_factory, channels, settings, rooms=rooms, lifecycle=lifecycle
+            )
             # Not awaited: a hung LiveKit must not delay the startup (the DB transitions are
             # fast; the slow side effects run in the lifecycle's own background tasks).
             sweep_task = asyncio.create_task(
@@ -162,6 +167,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.started_at = time.monotonic()
+    app.state.clock = utcnow  # injectable in tests (join key expiry, event times)
+    app.state.join_limits = JoinRateLimits()
     configure_logging(settings.app_env)
 
     install_error_handlers(app)

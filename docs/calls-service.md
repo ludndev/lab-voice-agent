@@ -1,6 +1,6 @@
 # Service d'appels : machine à états, clés de join, registre des canaux
 
-Ce document décrit `voicelab.core.services.calls`, `voicelab.core.channels`, `voicelab.core.errors` et le canal de développement `voicelab.channels.web` (ticket T-030). Aucune route HTTP ici (T-031) ; l'intégration LiveKit (T-039) est dans [livekit-integration.md](livekit-integration.md). Les règles générales sont dans [architecture.md](architecture.md).
+Ce document décrit `voicelab.core.services.calls`, `voicelab.core.channels`, `voicelab.core.errors` et le canal de développement `voicelab.channels.web` (ticket T-030). Les routes HTTP (T-031) sont dans [calls-api.md](calls-api.md) ; l'intégration LiveKit (T-039) est dans [livekit-integration.md](livekit-integration.md). Les règles générales sont dans [architecture.md](architecture.md).
 
 ## Règles de transaction
 
@@ -31,7 +31,7 @@ Les instructions compare-and-set doivent être la **première** instruction de l
 | `JoinKeyUsed` | `join_key_used` | clé déjà consommée |
 | `JoinKeyExpired` | `join_key_expired` | `now >= expires_at` (à l'instant exact, la clé est expirée), ou appel déjà terminal |
 
-  T-031 les traduira toutes en HTTP 410 (scénario G du brief), avec ces codes stables. Le message ne révèle rien de plus que le code. Le numéro d'appel est comparé en temps constant (`hmac.compare_digest`) ; la clé elle-même n'est comparée que par la base, via son hash unique.
+  L'API (T-031) les traduit toutes en un seul HTTP 410 `join_gone` (scénario G du brief) ; ces trois codes restent dans les journaux. Le message ne révèle rien de plus que le code. Le numéro d'appel est comparé en temps constant (`hmac.compare_digest`) ; la clé elle-même n'est comparée que par la base, via son hash unique.
 - Une clé meurt avec l'appel : passer en état terminal avance `expires_at` des clés non utilisées à l'instant de la transition, et `consume_join_key` refuse aussi tout appel terminal (même si l'horloge injectée est antérieure).
 - Horloge injectable : `now` est un paramètre ; `CallService` reçoit un `clock: Callable[[], datetime]` (par défaut `utcnow`, UTC avec fuseau, comme `UTCDateTime` l'exige).
 
@@ -64,7 +64,7 @@ Le `join_url` n'est jamais journalisé ni stocké ; les logs ne contiennent que 
 
 ## Erreurs de domaine
 
-`voicelab.core.errors` (aucun import FastAPI) : chaque exception porte un `code` stable, au même format que `api.errors.ErrorCode`. T-031 fera la correspondance avec les statuts HTTP.
+`voicelab.core.errors` (aucun import FastAPI) : chaque exception porte un `code` stable, au même format que `api.errors.ErrorCode`. `api/errors.py` (`DOMAIN_PROBLEMS`) les convertit en problèmes HTTP (voir [calls-api.md](calls-api.md)).
 
 | Exception | `code` |
 | --- | --- |

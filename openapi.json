@@ -175,6 +175,475 @@
         "title": "ApiStatus",
         "type": "object"
       },
+      "CallCreated": {
+        "examples": [
+          {
+            "channel": "slack",
+            "channel_call_id": "R0123456789",
+            "created_at": "2026-01-01T10:00:00Z",
+            "duration_s": 120,
+            "ended_at": "2026-01-01T10:02:20Z",
+            "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "reason": "Point sur le budget",
+            "started_at": "2026-01-01T10:00:20Z",
+            "status": "completed",
+            "user_id": "U024BE7LH"
+          }
+        ],
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "channel_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Call Id"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole seconds; `null` until the call ends.",
+            "title": "Duration S"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "join_url": {
+            "description": "One-time join link (valid 5 minutes). Returned ONLY here: never stored, never logged. The response is `Cache-Control: no-store`.",
+            "title": "Join Url",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "channel",
+          "user_id",
+          "conversation_id",
+          "channel_call_id",
+          "reason",
+          "created_at",
+          "started_at",
+          "ended_at",
+          "duration_s",
+          "join_url"
+        ],
+        "title": "CallCreated",
+        "type": "object"
+      },
+      "CallDetail": {
+        "examples": [
+          {
+            "channel": "slack",
+            "channel_call_id": "R0123456789",
+            "created_at": "2026-01-01T10:00:00Z",
+            "duration_s": 120,
+            "ended_at": "2026-01-01T10:02:20Z",
+            "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "reason": "Point sur le budget",
+            "started_at": "2026-01-01T10:00:20Z",
+            "status": "completed",
+            "user_id": "U024BE7LH"
+          }
+        ],
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "channel_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Call Id"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole seconds; `null` until the call ends.",
+            "title": "Duration S"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/CallEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/LatencyOut"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "transcript": {
+            "items": {
+              "$ref": "#/components/schemas/TranscriptTurnOut"
+            },
+            "title": "Transcript",
+            "type": "array"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "channel",
+          "user_id",
+          "conversation_id",
+          "channel_call_id",
+          "reason",
+          "created_at",
+          "started_at",
+          "ended_at",
+          "duration_s",
+          "events",
+          "transcript",
+          "latency"
+        ],
+        "title": "CallDetail",
+        "type": "object"
+      },
+      "CallEventOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "title": "Payload",
+            "type": "object"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "payload",
+          "at"
+        ],
+        "title": "CallEventOut",
+        "type": "object"
+      },
+      "CallList": {
+        "examples": [
+          {
+            "items": []
+          }
+        ],
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CallOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opaque cursor for the next (older) page, `null` on the last page.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "CallList",
+        "type": "object"
+      },
+      "CallOut": {
+        "description": "A call. Never contains a join key or a join URL.",
+        "examples": [
+          {
+            "channel": "slack",
+            "channel_call_id": "R0123456789",
+            "created_at": "2026-01-01T10:00:00Z",
+            "duration_s": 120,
+            "ended_at": "2026-01-01T10:02:20Z",
+            "id": "01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "reason": "Point sur le budget",
+            "started_at": "2026-01-01T10:00:20Z",
+            "status": "completed",
+            "user_id": "U024BE7LH"
+          }
+        ],
+        "properties": {
+          "channel": {
+            "title": "Channel",
+            "type": "string"
+          },
+          "channel_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Call Id"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole seconds; `null` until the call ends.",
+            "title": "Duration S"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CallStatus"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "channel",
+          "user_id",
+          "conversation_id",
+          "channel_call_id",
+          "reason",
+          "created_at",
+          "started_at",
+          "ended_at",
+          "duration_s"
+        ],
+        "title": "CallOut",
+        "type": "object"
+      },
+      "CallStatus": {
+        "enum": [
+          "ringing",
+          "active",
+          "completed",
+          "missed",
+          "rejected",
+          "failed"
+        ],
+        "title": "CallStatus",
+        "type": "string"
+      },
       "ChannelStatus": {
         "examples": [
           {
@@ -213,6 +682,70 @@
           "connected"
         ],
         "title": "ChannelStatus",
+        "type": "object"
+      },
+      "CreateCallRequest": {
+        "additionalProperties": false,
+        "description": "Start an outgoing call to a channel user.",
+        "examples": [
+          {
+            "channel": "slack",
+            "reason": "Point sur le budget",
+            "user_id": "U024BE7LH"
+          },
+          {
+            "channel": "slack",
+            "conversation_id": "C024BE91L",
+            "user_id": "U024BE7LH"
+          }
+        ],
+        "properties": {
+          "channel": {
+            "description": "Channel name, e.g. `slack` or `web`.",
+            "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+            "title": "Channel",
+            "type": "string"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where to post the card. `null`: a direct message to the user.",
+            "title": "Conversation Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the agent calls; announced on arrival. Plain text, one line.",
+            "title": "Reason"
+          },
+          "user_id": {
+            "description": "Identifier of the user on the channel.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "user_id"
+        ],
+        "title": "CreateCallRequest",
         "type": "object"
       },
       "EffectiveProvider": {
@@ -312,6 +845,136 @@
           "status"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "JoinRequest": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "key": "<key>"
+          }
+        ],
+        "properties": {
+          "key": {
+            "description": "The `k` value of the join link. Single use.",
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "JoinRequest",
+        "type": "object"
+      },
+      "JoinResponse": {
+        "examples": [
+          {
+            "expires_in": 300,
+            "identity": "user-01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "livekit_url": "wss://livekit.example.com",
+            "room": "call-01JABCDEFGHJKMNPQRSTVWXYZ0",
+            "token": "<livekit access token>"
+          }
+        ],
+        "properties": {
+          "expires_in": {
+            "description": "Seconds during which the token can start a connection.",
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "identity": {
+            "title": "Identity",
+            "type": "string"
+          },
+          "livekit_url": {
+            "description": "WebSocket URL of the LiveKit server for browsers.",
+            "title": "Livekit Url",
+            "type": "string"
+          },
+          "room": {
+            "title": "Room",
+            "type": "string"
+          },
+          "token": {
+            "description": "LiveKit access token (microphone only). Never log it.",
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "livekit_url",
+          "token",
+          "identity",
+          "room",
+          "expires_in"
+        ],
+        "title": "JoinResponse",
+        "type": "object"
+      },
+      "LatencyOut": {
+        "description": "Derived from the `turn.latency` events (written by the agent). Empty when absent.",
+        "properties": {
+          "avg_llm_first_token_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Llm First Token Ms"
+          },
+          "avg_stt_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Stt Ms"
+          },
+          "avg_tts_first_byte_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tts First Byte Ms"
+          },
+          "interrupted_count": {
+            "title": "Interrupted Count",
+            "type": "integer"
+          },
+          "turn_count": {
+            "title": "Turn Count",
+            "type": "integer"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/TurnLatencyOut"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "turn_count",
+          "interrupted_count",
+          "avg_stt_ms",
+          "avg_llm_first_token_ms",
+          "avg_tts_first_byte_ms",
+          "turns"
+        ],
+        "title": "LatencyOut",
         "type": "object"
       },
       "LiveKitStatus": {
@@ -950,6 +1613,103 @@
         ],
         "title": "StatusResponse",
         "type": "object"
+      },
+      "TranscriptTurnOut": {
+        "properties": {
+          "at_ms": {
+            "description": "Milliseconds since the call became active.",
+            "title": "At Ms",
+            "type": "integer"
+          },
+          "role": {
+            "description": "`user` or `agent`.",
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "at_ms"
+        ],
+        "title": "TranscriptTurnOut",
+        "type": "object"
+      },
+      "TurnLatencyOut": {
+        "properties": {
+          "interrupted": {
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "llm_first_token_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Llm First Token Ms"
+          },
+          "stt_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stt Ms"
+          },
+          "tts_first_byte_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tts First Byte Ms"
+          },
+          "turn": {
+            "title": "Turn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "turn",
+          "stt_ms",
+          "llm_first_token_ms",
+          "tts_first_byte_ms",
+          "interrupted"
+        ],
+        "title": "TurnLatencyOut",
+        "type": "object"
+      },
+      "WebhookAck": {
+        "examples": [
+          {
+            "ok": true
+          }
+        ],
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "WebhookAck",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1132,6 +1892,465 @@
         "summary": "Replace the agent profile",
         "tags": [
           "agent"
+        ]
+      }
+    },
+    "/v1/calls": {
+      "get": {
+        "description": "Newest first. The cursor is the id of the last item, so calls created meanwhile never\nshift or repeat the following pages.",
+        "operationId": "listCalls",
+        "parameters": [
+          {
+            "description": "Page size.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Page size.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`next_cursor` of the previous page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` of the previous page.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Only these statuses (repeatable).",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/CallStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these statuses (repeatable).",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token (`code`: `unauthorized`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error (`validation_error`, `invalid_cursor`)."
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "summary": "List calls",
+        "tags": [
+          "calls"
+        ]
+      },
+      "post": {
+        "description": "Creates the call (`ringing`), its LiveKit room and agent dispatch, registers it on the\nchannel and posts the call card (a direct message when `conversation_id` is `null`).\nThe call becomes `missed` after 60 seconds without a join. The `join_url` is the only\nplace the join key appears.",
+        "operationId": "createCall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token (`code`: `unauthorized`)."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "User not allowed (`user_not_allowed`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error (`validation_error`) or unknown channel (`unknown_channel`)."
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The channel failed (`channel_failed`); the call is recorded as `failed`."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Room or agent dispatch failed (`room_failed`, `dispatch_failed`); the call is recorded as `failed`."
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "summary": "Start an outgoing call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}": {
+      "get": {
+        "description": "Events and transcript turns are ordered by time. `latency` comes from `turn.latency`\nevents (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`).",
+        "operationId": "getCall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token (`code`: `unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unknown call (`call_not_found`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error (`code`: `validation_error`)."
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "summary": "Get a call with its events, transcript and latency",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/hangup": {
+      "post": {
+        "description": "`ringing` becomes `missed` (event `call.cancelled`), `active` becomes `completed`\n(event `call.hangup`). The room and the channel call are closed in the background.\nIdempotent: a call that is already finished is returned unchanged with `200`.",
+        "operationId": "hangupCall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token (`code`: `unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unknown call (`call_not_found`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error (`code`: `validation_error`)."
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "summary": "Hang up a call",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/join": {
+      "post": {
+        "description": "Public (no bearer token): the join key in the body is the credential, consumed\natomically. The call stays `ringing` until LiveKit reports the participant. Rate limited\nper client address and per call (in memory, per process). Never cached.",
+        "operationId": "joinCall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JoinResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "410": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The key is unknown, used, expired, or the call is over (`join_gone`, always the same answer)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Malformed body (`validation_error`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many attempts (`too_many_requests`); see `Retry-After`."
+          }
+        },
+        "security": [],
+        "summary": "Exchange a one-time join key for a LiveKit token",
+        "tags": [
+          "calls"
+        ]
+      }
+    },
+    "/v1/calls/{call_id}/transcript": {
+      "delete": {
+        "description": "Removes every transcript turn. Idempotent (`204` again when nothing is left). An event\n`transcript.deleted` records the number of turns, never their text.",
+        "operationId": "deleteTranscript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid bearer token (`code`: `unauthorized`)."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Unknown call (`call_not_found`)."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Validation error (`code`: `validation_error`)."
+          }
+        },
+        "security": [
+          {
+            "AdminBearer": []
+          }
+        ],
+        "summary": "Delete the transcript of a call",
+        "tags": [
+          "calls"
         ]
       }
     },
@@ -1486,6 +2705,100 @@
         "summary": "Overall status",
         "tags": [
           "status"
+        ]
+      }
+    },
+    "/webhooks/livekit": {
+      "post": {
+        "description": "Handles `participant_joined` (call becomes `active`), `participant_left` (call\n`completed`) and `room_finished`. Other events, agent participants, unknown rooms and\nunknown identities are acknowledged and ignored. Replays and duplicates are no-ops.",
+        "operationId": "receiveLivekitWebhook",
+        "requestBody": {
+          "content": {
+            "application/webhook+json": {
+              "schema": {
+                "properties": {
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "event": {
+                    "examples": [
+                      "participant_joined"
+                    ],
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "participant": {
+                    "properties": {
+                      "identity": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "room": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "description": "LiveKit `WebhookEvent` as JSON, content type `application/webhook+json`. The `Authorization` header (no `Bearer` prefix) is a JWT signed with the LiveKit API secret whose `sha256` claim is the base64 SHA-256 of the raw body; any other value is refused with `401`.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Valid signature, malformed payload (`invalid_payload`)."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Missing or invalid signature (`unauthorized`)."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Body over 64 KiB (`payload_too_large`)."
+          }
+        },
+        "security": [],
+        "summary": "Receive a LiveKit webhook",
+        "tags": [
+          "webhooks"
         ]
       }
     }

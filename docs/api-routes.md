@@ -1,6 +1,6 @@
 # Routes de configuration : status, agent, providers, settings
 
-Ce document décrit les routes `/v1` ajoutées par les tickets T-022 (`voicelab/api/status.py`, `agent.py`, `providers.py`, `app_settings.py`) et T-024 (test réel d'un fournisseur). Le socle (authentification, erreurs problem+json, registre) est dans [api-foundation.md](api-foundation.md).
+Ce document décrit les routes `/v1` ajoutées par les tickets T-022 (`voicelab/api/status.py`, `agent.py`, `providers.py`, `app_settings.py`) et T-024 (test réel d'un fournisseur). Le socle (authentification, erreurs problem+json, registre) est dans [api-foundation.md](api-foundation.md). Les routes d'appels (`/v1/calls`, join public, webhook LiveKit) sont dans [calls-api.md](calls-api.md).
 
 Toutes les routes passent par `v1_router(...)` : `Authorization: Bearer <ADMIN_API_KEY>` obligatoire, réponses `401` et `422` documentées en `application/problem+json`. Chaque opération a un `operation_id` camelCase fixe, un `summary`, un tag et des exemples de modèles.
 

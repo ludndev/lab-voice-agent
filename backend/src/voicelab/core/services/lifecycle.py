@@ -100,8 +100,12 @@ class CallLifecycle:
         event_type: str,
         payload: dict[str, Any] | None = None,
         background: bool = False,
+        remove_participant: bool = False,
     ) -> bool:
         """Move a live call to the terminal status `to`, then run the side effects.
+
+        `remove_participant=True` (the user left) also calls `Channel.remove_participant`
+        before `Channel.end_call`, best effort.
 
         Returns True when THIS call applied the transition, False when another actor already
         moved the call (the loser does nothing more). Only `CallNotFound` can be raised.
@@ -129,12 +133,71 @@ class CallLifecycle:
         self.cancel_timer(call_id)
         if applied:
             if background:
-                self.spawn_side_effects(call_id)
+                self.spawn_side_effects(call_id, remove_participant=remove_participant)
             else:
-                await self.run_side_effects(call_id)
+                await self.run_side_effects(call_id, remove_participant=remove_participant)
         return applied
 
-    def spawn_side_effects(self, call_id: str) -> None:
+    async def mark_active(
+        self,
+        call_id: str,
+        *,
+        event_type: str = "call.active",
+        payload: dict[str, Any] | None = None,
+    ) -> bool:
+        """The user is in the room: cancel the missed timer, then `ringing -> active`.
+
+        True when THIS caller applied the transition; False for a replay (already active) or
+        when the call is already terminal (the join lost against the timer or a hangup).
+        Only `CallNotFound` can be raised."""
+        self.cancel_timer(call_id)
+        try:
+            async with self._sessions() as session, session.begin():
+                return await transition(
+                    session,
+                    call_id,
+                    CallStatus.ACTIVE,
+                    event_type=event_type,
+                    payload=payload,
+                    now=self._clock(),
+                    idempotent=True,
+                )
+        except InvalidTransition:
+            return False
+
+    def spawn_participant_add(self, call_id: str) -> None:
+        """Best-effort background `Channel.add_participant` (skipped without a channel call)."""
+        if self._closed:
+            return
+        task = asyncio.create_task(self._bounded_participant_add(call_id), name=f"join-{call_id}")
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _bounded_participant_add(self, call_id: str) -> None:
+        async with self._side_effect_slots:
+            try:
+                async with self._sessions() as session:
+                    row = (
+                        await session.execute(
+                            select(Call.channel, Call.channel_call_id, Call.channel_user_id).where(
+                                Call.id == call_id
+                            )
+                        )
+                    ).first()
+                if row is None or row.channel_call_id is None:
+                    return
+                adapter = self._channels.get(row.channel)
+                async with asyncio.timeout(SIDE_EFFECT_TIMEOUT_S):
+                    await adapter.add_participant(
+                        channel_call_id=row.channel_call_id, user_id=row.channel_user_id
+                    )
+            except Exception as exc:
+                log.warning("channel_join_failed", call_id=call_id, error=type(exc).__name__)
+                await self._record(
+                    call_id, "channel.participant_failed", {"error": type(exc).__name__}
+                )
+
+    def spawn_side_effects(self, call_id: str, *, remove_participant: bool = False) -> None:
         """Run `run_side_effects` as a tracked background task, `SIDE_EFFECT_CONCURRENCY` at a
         time. After `shutdown()` nothing is spawned. A room left behind (cancelled, skipped or
         failed delete) is NOT closed by LiveKit while the agent is in it (`empty_timeout` only
@@ -142,13 +205,15 @@ class CallLifecycle:
         room whose human never came (T-033)."""
         if self._closed:
             return
-        task = asyncio.create_task(self._bounded_side_effects(call_id), name=f"end-{call_id}")
+        task = asyncio.create_task(
+            self._bounded_side_effects(call_id, remove_participant), name=f"end-{call_id}"
+        )
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    async def _bounded_side_effects(self, call_id: str) -> None:
+    async def _bounded_side_effects(self, call_id: str, remove_participant: bool = False) -> None:
         async with self._side_effect_slots:
-            await self.run_side_effects(call_id)
+            await self.run_side_effects(call_id, remove_participant=remove_participant)
 
     def spawn_room_delete(self, room_name: str) -> None:
         """Best-effort background delete of a room (orphan reconciliation)."""
@@ -172,7 +237,7 @@ class CallLifecycle:
         while self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
 
-    async def run_side_effects(self, call_id: str) -> None:
+    async def run_side_effects(self, call_id: str, *, remove_participant: bool = False) -> None:
         """Delete the room and end the channel call of a TERMINAL call. Never raises.
 
         Skips the channel call when `channel_call_id` is None (fallback button mode). Safe to
@@ -187,6 +252,7 @@ class CallLifecycle:
                             Call.room_name,
                             Call.channel,
                             Call.channel_call_id,
+                            Call.channel_user_id,
                             Call.duration_s,
                         ).where(Call.id == call_id)
                     )
@@ -206,6 +272,18 @@ class CallLifecycle:
 
         if row.channel_call_id is None:
             return
+        if remove_participant:
+            try:
+                adapter = self._channels.get(row.channel)
+                async with asyncio.timeout(SIDE_EFFECT_TIMEOUT_S):
+                    await adapter.remove_participant(
+                        channel_call_id=row.channel_call_id, user_id=row.channel_user_id
+                    )
+            except Exception as exc:
+                log.warning("channel_leave_failed", call_id=call_id, error=type(exc).__name__)
+                await self._record(
+                    call_id, "channel.participant_failed", {"error": type(exc).__name__}
+                )
         try:
             adapter = self._channels.get(row.channel)
             async with asyncio.timeout(SIDE_EFFECT_TIMEOUT_S):

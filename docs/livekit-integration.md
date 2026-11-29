@@ -1,6 +1,6 @@
 # Intégration LiveKit : room, dispatch, token de join, minuteur `missed`, balayage au démarrage
 
-Ce document décrit `voicelab.core.services.livekit` et `voicelab.core.services.lifecycle` (ticket T-039). Aucune route HTTP ici : T-031 les ajoute et appelle ces fonctions. Les règles générales sont dans [architecture.md](architecture.md), le service d'appels dans [calls-service.md](calls-service.md).
+Ce document décrit `voicelab.core.services.livekit` et `voicelab.core.services.lifecycle` (ticket T-039). Les routes HTTP qui appellent ces fonctions (T-031) sont décrites dans [calls-api.md](calls-api.md). Les règles générales sont dans [architecture.md](architecture.md), le service d'appels dans [calls-service.md](calls-service.md).
 
 ## Client serveur LiveKit
 
@@ -71,7 +71,7 @@ Le JWT est signé avec `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`. Le secret n'es
 
 - `schedule_missed_timer(call_id, delay=None)` (60 s par défaut) : tâche `asyncio` enregistrée dans un registre en mémoire ; en reprogrammer une remplace la précédente. `sleep` et `clock` sont injectables pour les tests.
 - `cancel_timer(call_id)` : à appeler quand l'appel devient `active` (T-031, webhook `participant_joined`) ; `finish_call` l'annule aussi pour tout état terminal.
-- À l'expiration : `finish_call(..., MISSED)`. Course avec un join à 59,9 s : les deux acteurs font un compare-and-set `ringing -> ...` ; la base désigne un seul gagnant, le perdant ne fait rien (50 itérations dans les tests). Un join qui perd contre le minuteur reçoit `InvalidTransition` (T-031 le traduit en 410).
+- À l'expiration : `finish_call(..., MISSED)`. Course avec un join à 59,9 s : les deux acteurs font un compare-and-set `ringing -> ...` ; la base désigne un seul gagnant, le perdant ne fait rien (50 itérations dans les tests). Un `participant_joined` qui perd contre le minuteur est ignoré (`mark_active` renvoie `False`, réponse 200 du webhook).
 - Un minuteur qui a fini son attente sort du registre avant sa transition : `cancel_timer` ne l'interrompt plus (il renvoie `False`), la transition se règle par le compare-and-set.
 - `shutdown()` : annule les minuteurs en attente, laisse finir les transitions déjà commencées, laisse 2 s aux effets de bord en arrière-plan puis les annule, refuse les nouveaux minuteurs. Appelé à l'arrêt de l'API. L'appel est déjà terminal en base. Une room dont la suppression a été annulée, ignorée après `shutdown()` ou en échec (`room.delete_failed`) reste ouverte tant que l'agent y est (`empty_timeout` ne concerne que les rooms vides) : c'est la réconciliation du prochain balayage qui la supprime, et l'agent doit quitter la room (T-033).
 
@@ -95,16 +95,17 @@ Idempotent (un second passage ne trouve plus rien) et sûr avec deux workers : c
 
 ## Câblage
 
-Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé paresseusement), un `ChannelRegistry` (canal `web` hors production) s'il n'y en a pas, et `CallLifecycle` ; ils sont dans `app.state.rooms`, `app.state.channels` et `app.state.lifecycle`. `create_app` lui-même ne fait rien de tout cela : l'export OpenAPI et les tests qui ne démarrent pas le lifespan n'ont besoin ni de réseau ni de base. Le `CallService` n'est pas encore instancié par l'API (T-031) ; il recevra `rooms=app.state.rooms`. La surface HTTP (OpenAPI) ne change pas.
+Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé paresseusement), un `ChannelRegistry` (canal `web` hors production) s'il n'y en a pas, et `CallLifecycle` ; ils sont dans `app.state.rooms`, `app.state.channels` et `app.state.lifecycle`. `create_app` lui-même ne fait rien de tout cela : l'export OpenAPI et les tests qui ne démarrent pas le lifespan n'ont besoin ni de réseau ni de base. Le lifespan instancie aussi `CallService(session_factory, channels, settings, rooms=rooms, lifecycle=lifecycle)` dans `app.state.calls` (T-031). `create_app` pose `app.state.clock` (horloge injectable) et `app.state.join_limits` (limites de débit du join).
 
-## Câblage restant (T-031)
+## Câblage (T-031, fait)
 
-- Après `CallService.start_call`, appeler `lifecycle.schedule_missed_timer(call_id)`.
-- Sur le join (webhook `participant_joined` ou échange de clé) : `lifecycle.cancel_timer(call_id)` puis la transition `ringing -> active` ; un join qui perd contre le minuteur reçoit `InvalidTransition`.
-- Passer reject, hangup et échecs par `CallLifecycle.finish_call(..., background=True)`. `CallService` accepte un `lifecycle` optionnel (`CallService(..., rooms=app.state.rooms, lifecycle=app.state.lifecycle)`) : `mark_rejected` et `_fail` lui délèguent alors (suppression de la room ET `Channel.end_call`, un seul chemin) ; sans lui, comportement inchangé (suppression de la room seulement).
-- Exposer UN SEUL code de problème 410 pour les échecs de clé de join (les codes internes `join_key_invalid`, `join_key_expired`, `join_key_used` restent dans les journaux, pour ne pas servir d'oracle).
+- `POST /v1/calls` appelle `lifecycle.schedule_missed_timer(call_id)` juste après `CallService.start_call`, puis poste la carte.
+- Le webhook `participant_joined` appelle `CallLifecycle.mark_active` (annule le minuteur puis `ringing -> active`, un seul gagnant) ; `Channel.add_participant` part en tâche de fond (`spawn_participant_add`).
+- Hangup, `participant_left`, `room_finished` et les échecs passent par `finish_call(..., background=True)`. `participant_left` ajoute `remove_participant=True` : `Channel.remove_participant` précède `Channel.end_call` dans la même tâche de fond.
+- UN SEUL code 410 public pour le join : `join_gone`. `join_key_invalid`, `join_key_expired`, `join_key_used` restent dans les journaux (sans la clé).
 - L'échappement mrkdwn et l'allowlist par défaut de l'installeur restent à T-041.
 - L'agent (T-033) doit passer `reason` comme donnée utilisateur citée, jamais dans le prompt système (voir la note de T-033).
+- URL du webhook pour `deploy/livekit.yaml` (câblée en T-037) : voir [calls-api.md](calls-api.md), section « Webhook LiveKit ».
 
 ## `room.auto_create: false`
 
@@ -121,4 +122,4 @@ Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé
 - Rooms (`empty_timeout`, `max_participants`, suppression) : https://docs.livekit.io/intro/basics/rooms-participants-tracks/rooms/
 - Vue d'ensemble de LiveKit Agents : https://docs.livekit.io/agents/
 - API du paquet installé `livekit-api` 1.2.3 (`LiveKitAPI`, `RoomService`, `AgentDispatchService`, `AccessToken`, `VideoGrants`, `TokenVerifier`, `WebhookReceiver`, `TwirpError`) : lue dans `backend/.venv/lib/python3.12/site-packages/livekit/api/`. `departure_timeout` est un champ de `CreateRoomRequest` (`livekit.protocol.room`).
-- Webhooks LiveKit (route et vérification de signature : T-031) : https://docs.livekit.io/home/server/webhooks/
+- Webhooks LiveKit (route et vérification de signature : T-031, détails dans [calls-api.md](calls-api.md)) : https://docs.livekit.io/home/server/webhooks/

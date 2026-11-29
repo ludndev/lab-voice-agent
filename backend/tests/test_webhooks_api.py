@@ -1,0 +1,317 @@
+"""T-031: signature-verified `POST /webhooks/livekit` (payloads signed with the installed
+livekit-api, offline)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from api_harness import (
+    ADMIN_KEY,
+    LK_KEY,
+    LK_SECRET,
+    Harness,
+    assert_problem,
+    auth,
+    body_hash,
+    post_webhook,
+    sign_webhook,
+    webhook_body,
+)
+from livekit_fakes import make_settings
+from voicelab.api.main import create_app
+from voicelab.core.models import CallEvent
+from voicelab.core.services.call_metrics import summarize_latency
+from voicelab.core.services.calls import CallService
+
+USER = "web-dev-user"
+
+
+async def new_call(api: Harness, client: httpx.AsyncClient) -> tuple[str, str, str]:
+    response = await client.post(
+        "/v1/calls", json={"channel": "web", "user_id": USER}, headers=auth()
+    )
+    call_id = response.json()["id"]
+    return call_id, f"call-{call_id}", f"user-{call_id}"
+
+
+async def status(api: Harness, call_id: str) -> str:
+    return (await api.call(call_id)).status
+
+
+def event_count(events: list[CallEvent], type_: str) -> int:
+    return sum(1 for e in events if e.type == type_)
+
+
+# --------------------------------------------------------------------------- signature
+
+
+async def test_valid_signature_is_accepted(api: Harness, api_client: httpx.AsyncClient) -> None:
+    response = await post_webhook(api_client, webhook_body("room_started", "call-x"))
+    assert response.status_code == 200
+    assert response.json() == {"ok": True}
+
+
+async def test_missing_or_malformed_authorization_is_401(api_client: httpx.AsyncClient) -> None:
+    raw = webhook_body("room_started", "call-x")
+    plain = await api_client.post("/webhooks/livekit", content=raw)
+    assert_problem(plain, 401, "unauthorized")
+    for token in ("", "garbage", "Bearer garbage", "a.b.c"):
+        response = await api_client.post(
+            "/webhooks/livekit", content=raw, headers={"Authorization": token}
+        )
+        assert_problem(response, 401, "unauthorized")
+
+
+async def test_tampered_body_is_rejected(api: Harness, api_client: httpx.AsyncClient) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    signed = webhook_body("participant_joined", room, identity)
+    token = sign_webhook(signed)
+    forged = webhook_body("participant_joined", room, identity, extra="x")
+    response = await post_webhook(api_client, forged, token=token)
+    assert_problem(response, 401, "unauthorized")
+    assert await status(api, call_id) == "ringing"
+
+
+async def test_reformatted_json_with_the_same_content_fails(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    """The hash covers the raw bytes, not the parsed content."""
+    _call_id, room, identity = await new_call(api, api_client)
+    raw = webhook_body("participant_joined", room, identity)
+    token = sign_webhook(raw)
+    pretty = json.dumps(json.loads(raw), indent=2).encode()
+    assert_problem(await post_webhook(api_client, pretty, token=token), 401, "unauthorized")
+    assert (await post_webhook(api_client, raw, token=token)).status_code == 200
+
+
+async def test_expired_token_wrong_secret_wrong_key_and_missing_hash(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    raw = webhook_body("room_started", "call-x")
+    bad_tokens = [
+        sign_webhook(raw, ttl=timedelta(seconds=-300)),
+        sign_webhook(raw, secret="o" * 40),
+        sign_webhook(raw, key="otherkey"),
+        sign_webhook(raw, sha256="not base64 !!"),
+        sign_webhook(raw, sha256=body_hash(b"other")),
+    ]
+    for token in bad_tokens:
+        response = await post_webhook(api_client, raw, token=token)
+        body = assert_problem(response, 401, "unauthorized")
+        assert body["detail"] == "Invalid webhook signature."
+
+
+async def test_oversized_body_is_rejected_before_parsing(api_client: httpx.AsyncClient) -> None:
+    raw = b'{"event":"x","pad":"' + b"a" * (70 * 1024) + b'"}'
+    response = await post_webhook(api_client, raw)
+    assert_problem(response, 413, "payload_too_large")
+    # no signature at all: still refused without reading the body
+    response = await api_client.post("/webhooks/livekit", content=raw)
+    assert response.status_code in (401, 413)
+
+
+async def test_malformed_payload_is_400_only_after_a_valid_signature(
+    api_client: httpx.AsyncClient,
+) -> None:
+    for raw in (b"not json", b'["list"]', b'{"event": ["a"]}', b"\xff\xfe"):
+        assert_problem(await post_webhook(api_client, raw), 400, "invalid_payload")
+        assert_problem(await post_webhook(api_client, raw, token="forged"), 401, "unauthorized")
+
+
+async def test_unknown_event_room_and_identity_are_ignored(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    ignored = [
+        webhook_body("track_published", room, identity),
+        webhook_body("participant_joined", "call-unknown", "user-unknown"),
+        webhook_body("participant_joined", "other-room", identity),
+        webhook_body("participant_joined", room, "someone-else"),
+        webhook_body("participant_joined", room, identity, kind="AGENT"),
+        webhook_body("participant_joined", f"call-{call_id}x", identity),  # room of another call
+        webhook_body("room_finished", "lobby"),
+    ]
+    for raw in ignored:
+        assert (await post_webhook(api_client, raw)).status_code == 200
+    assert await status(api, call_id) == "ringing"
+    assert api.channel.added == []
+
+
+# --------------------------------------------------------------------------- participant events
+
+
+async def test_participant_joined_activates_once_even_when_delivered_twice(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    raw = webhook_body("participant_joined", room, identity)
+    results = await asyncio.gather(*(post_webhook(api_client, raw) for _ in range(2)))
+    assert [r.status_code for r in results] == [200, 200]
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    assert event_count(await api.events(call_id), "call.active") == 1
+    assert api.channel.added == [(f"web-{call_id}", USER)]
+    assert api.lifecycle.pending_timers() == set()  # the missed timer is cancelled
+    # a later replay is a no-op too
+    assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    assert event_count(await api.events(call_id), "call.active") == 1
+    assert len(api.channel.added) == 1
+
+
+async def test_joined_without_channel_call_id_skips_the_channel(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    api.channel.register_none = True
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    assert api.channel.added == []
+
+
+async def test_channel_failure_does_not_fail_the_webhook(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    api.channel.fail.add("add_participant")
+    response = await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    assert response.status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    assert "channel.participant_failed" in await api.event_types(call_id)
+
+
+async def test_join_after_missed_does_not_resurrect_the_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await api.settle()  # the (instant) timer fires: missed
+    assert await status(api, call_id) == "missed"
+    response = await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    assert response.status_code == 200
+    assert await status(api, call_id) == "missed"
+
+
+async def test_participant_left_completes_the_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    api.clock.advance(seconds=42)
+    raw = webhook_body("participant_left", room, identity)
+    assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    row = await api.call(call_id)
+    assert (row.status, row.duration_s) == ("completed", 42)
+    assert api.channel.removed == [(f"web-{call_id}", USER)]
+    assert api.channel.ended == [(f"web-{call_id}", 42)]
+    assert api.fake.rooms == {}
+    # replay: nothing more happens
+    assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    assert len(api.channel.ended) == 1
+    assert len(api.channel.removed) == 1
+
+
+async def test_left_before_a_lost_joined_still_completes(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_left", room, identity))
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    # the late `joined` cannot reopen it
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    assert await status(api, call_id) == "completed"
+
+
+async def test_agent_leaving_does_not_end_the_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    for who, kind in (("agent-1", "AGENT"), (identity, "AGENT")):
+        raw = webhook_body("participant_left", room, who, kind=kind)
+        assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "active"
+
+
+async def test_room_finished(api: Harness, api_client: httpx.AsyncClient) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    raw = webhook_body("room_finished", room)
+    assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    assert (await post_webhook(api_client, raw)).status_code == 200  # replay
+    # a ringing call whose room finished is missed
+    other, other_room, _ = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("room_finished", other_room))
+    await api.settle()
+    assert await status(api, other) == "missed"
+
+
+async def test_webhook_logs_carry_no_secret(api: Harness, api_client: httpx.AsyncClient) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    raw = webhook_body("participant_joined", room, identity)
+    token = sign_webhook(raw)
+    await post_webhook(api_client, raw, token=token)
+    await post_webhook(api_client, raw, token=token + "x")
+    await api.settle()
+    logs = api.logs()
+    assert token not in logs
+    assert LK_SECRET not in logs
+    assert call_id in logs
+
+
+async def test_webhook_url_and_key_are_documented_in_the_schema(
+    api_client: httpx.AsyncClient,
+) -> None:
+    schema = (await api_client.get("/openapi.json")).json()
+    operation = schema["paths"]["/webhooks/livekit"]["post"]
+    assert operation["operationId"] == "receiveLivekitWebhook"
+    assert operation["tags"] == ["webhooks"]
+    assert operation["security"] == []
+    assert "application/webhook+json" in operation["requestBody"]["content"]
+    assert LK_KEY not in json.dumps(schema)
+
+
+# --------------------------------------------------------------------------- metrics (pure)
+
+
+def test_summarize_latency_is_defensive() -> None:
+    payloads: list[Any] = [
+        {"turn": 1, "stt_ms": 100, "llm_first_token_ms": 200.5, "tts_first_byte_ms": 50},
+        None,
+        "x",
+        {"stt_ms": True, "llm_first_token_ms": float("nan"), "tts_first_byte_ms": -1},
+        {"turn": 7, "interrupted": "yes", "stt_ms": 300},
+    ]
+    summary = summarize_latency(payloads)
+    assert [t.turn for t in summary.turns] == [1, 2, 7]
+    assert summary.avg_stt_ms == 200.0
+    assert summary.avg_llm_first_token_ms == 200.5
+    assert summary.avg_tts_first_byte_ms == 50.0
+    assert summary.interrupted_count == 0  # only a real `true` counts
+    empty = summarize_latency([])
+    assert empty.turns == []
+    assert empty.avg_stt_ms is None
+
+
+async def test_calls_service_is_wired_by_the_lifespan(tmp_path: Path) -> None:
+    settings = make_settings(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'lifespan.db'}", admin_api_key=ADMIN_KEY
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        assert isinstance(app.state.calls, CallService)
+        assert app.state.lifecycle is not None
+        assert "web" in app.state.channels
