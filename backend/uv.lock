@@ -1860,8 +1860,8 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "pre-commit", specifier = ">=4.7.0" },
-    { name = "pyright", specifier = ">=1.1.414" },
+    { name = "pre-commit", specifier = ">=4.7.0,<5" },
+    { name = "pyright", specifier = ">=1.1.414,<1.2" },
     { name = "pytest", specifier = ">=9.2,<10" },
     { name = "pytest-asyncio", specifier = ">=1.5,<2" },
     { name = "ruff", specifier = ">=0.17,<0.18" },
