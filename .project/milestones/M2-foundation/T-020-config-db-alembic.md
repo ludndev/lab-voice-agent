@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-000, T-003
 - **Branch:** `feat/t-020-config-db-alembic`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 core/config.py with all env vars of the prompt plus TRANSCRIPT_RETENTION_DAYS (and a test that .env.example and Settings stay in sync), core/db.py (SQLite default, Postgres via DATABASE_URL), initial migration, seed of agent_profile and provider_config.
