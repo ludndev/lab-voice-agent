@@ -8,18 +8,20 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from voicelab.api.providers import provider_view
 from voicelab.core.config import Settings
 from voicelab.core.db import create_engine, create_session_factory
-from voicelab.core.models import Base, ProviderConfig
+from voicelab.core.models import Base, ProviderConfig, ProviderKind
 from voicelab.core.providers.factory import (
     KEYLESS_PLACEHOLDER,
     MAX_BASE_URL_LEN,
-    PRESET_DEFAULTS,
     ProviderBuildError,
     ResolvedProviderSet,
+    _is_local_endpoint,  # pyright: ignore[reportPrivateUsage]
     build_livekit_providers,
     resolve_all,
 )
+from voicelab.core.providers.resolve import PRESET_DEFAULTS, normalize_base_url
 
 # Fake keys are built at runtime (never token-shaped literals in the source).
 LLM_KEY = "-".join(["fake", "llm", "value", "1" * 12])
@@ -216,7 +218,7 @@ async def test_missing_key_for_remote_endpoint_and_bad_url(factory: Factory) -> 
         bad = await resolve_all(s, make_settings(llm_base_url="ftp://x"))
     with pytest.raises(ProviderBuildError, match="STT_API_KEY is not set"):
         build_livekit_providers(r, make_settings(stt_api_key=""))
-    with pytest.raises(ProviderBuildError, match="llm: base_url must be an http"):
+    with pytest.raises(ProviderBuildError, match="llm: base_url must start with http"):
         build_livekit_providers(bad, make_settings())
 
 
@@ -312,4 +314,145 @@ def test_preset_table_sanity() -> None:
             if "base_url" in fields:
                 assert fields["base_url"].startswith(("http://", "https://"))
     assert PRESET_DEFAULTS["cloud-start"]["llm"]["base_url"] == "https://openrouter.ai/api/v1"
+    # nothing is coded for the cloud STT/TTS until the owner chooses
+    assert set(PRESET_DEFAULTS["cloud-start"]) == {"llm"}
     assert PRESET_DEFAULTS["mixed"] == {}
+
+
+# --- one resolution for the admin view and the agent (review) -----------------------------
+
+ENV_VARIANTS: list[dict[str, Any]] = [
+    {},
+    {
+        "llm_base_url": "",
+        "llm_model": "",
+        "stt_base_url": "",
+        "stt_model": "",
+        "tts_base_url": "",
+        "tts_model": "",
+        "tts_voice": "",
+    },
+]
+
+
+@pytest.mark.parametrize("env_kwargs", ENV_VARIANTS)
+@pytest.mark.parametrize("preset", [None, "cloud-start", "local", "mixed", "custom", "weird"])
+async def test_admin_effective_equals_factory_resolution(
+    factory: Factory, preset: str | None, env_kwargs: dict[str, Any]
+) -> None:
+    """A missing row (preset=None) and every preset resolve identically in both places."""
+    if preset is not None:
+        for kind in ("llm", "stt", "tts"):
+            await put_row(factory, kind, preset=preset)
+    env = make_settings(**env_kwargs)
+    async with factory() as s:
+        r = await resolve_all(s, env)
+        for kind in ProviderKind:
+            row = await s.get(ProviderConfig, kind.value)
+            view = provider_view(kind, row, env)
+            got = getattr(r, kind.value)
+            assert (view.effective.base_url, view.effective.model, view.effective.voice) == (
+                got.base_url,
+                got.model,
+                got.voice,
+            )
+            assert view.preset.value == got.preset
+
+
+async def test_missing_rows_default_to_cloud_start_with_openrouter_llm(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings(llm_base_url=""))
+    assert r.llm.preset == "cloud-start"
+    assert r.llm.base_url == "https://openrouter.ai/api/v1"
+
+
+async def test_local_preset_default_reaches_the_agent_and_the_view(factory: Factory) -> None:
+    await put_row(factory, "llm", preset="local", model="m")
+    env = make_settings(llm_base_url="")
+    async with factory() as s:
+        r = await resolve_all(s, env)
+        view = provider_view(ProviderKind.LLM, await s.get(ProviderConfig, "llm"), env)
+    assert r.llm.base_url == view.effective.base_url == "http://ollama:11434/v1"
+
+
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("http://localhost:11434/v1", True),
+        ("http://127.0.0.1/v1", True),
+        ("http://[::1]:8000/v1", True),
+        ("http://10.1.2.3/v1", True),
+        ("http://192.168.1.5/v1", True),
+        ("http://ollama:11434/v1", True),
+        ("http://host.docker.internal/v1", True),
+        ("http://169.254.169.254/v1", False),
+        ("http://[fe80::1]/v1", False),
+        ("http://8.8.8.8/v1", False),
+        ("http://[2001:4860:4860::8888]/v1", False),
+        ("https://api.example.com/v1", False),
+        ("http://0.0.0.0/v1", False),
+    ],
+)
+def test_local_endpoint_detection(url: str, local: bool) -> None:
+    assert _is_local_endpoint(url) is local
+
+
+async def test_public_ip_needs_a_key(factory: Factory) -> None:
+    env = make_settings(llm_base_url="http://8.8.8.8/v1", llm_api_key="")
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    with pytest.raises(ProviderBuildError, match="LLM_API_KEY is not set"):
+        build_livekit_providers(r, env)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://user:pw@x.example.com/v1",
+        "https://x.example.com/v1?a=1",
+        "ftp://x/v1",
+        "http://a b/",
+    ],
+)
+async def test_unsafe_base_urls_are_rejected_without_echo(factory: Factory, bad_url: str) -> None:
+    env = make_settings(llm_base_url=bad_url)
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    with pytest.raises(ProviderBuildError) as exc:
+        build_livekit_providers(r, env)
+    assert "pw" not in str(exc.value) and "x.example.com" not in str(exc.value)
+    meta = await metadata(factory)
+    meta["llm"]["base_url"] = bad_url
+    with pytest.raises(ProviderBuildError, match="invalid provider metadata"):
+        ResolvedProviderSet.from_dispatch_metadata(meta)
+
+
+async def test_base_url_is_normalized_and_preset_restricted(factory: Factory) -> None:
+    env = make_settings(llm_base_url="HTTPS://LLM.Example.com/v1/")
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    assert r.llm.base_url == normalize_base_url("https://llm.example.com/v1")
+    meta = await metadata(factory)
+    meta["llm"]["preset"] = "made-up"
+    with pytest.raises(ProviderBuildError, match="invalid provider metadata"):
+        ResolvedProviderSet.from_dispatch_metadata(meta)
+
+
+async def test_extra_field_names_are_not_echoed(factory: Factory) -> None:
+    meta = await metadata(factory)
+    secret_name = "-".join(["field", "named", "like", "a", "secret"])
+    meta[secret_name] = 1
+    meta["llm"][secret_name] = 1
+    with pytest.raises(ProviderBuildError) as exc:
+        ResolvedProviderSet.from_dispatch_metadata(meta)
+    assert secret_name not in str(exc.value)
+    assert "unknown field" in str(exc.value)
+
+
+async def test_llm_read_timeout_is_configurable(factory: Factory) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    default = build_livekit_providers(r, make_settings())
+    slow = build_livekit_providers(r, make_settings(), llm_read_timeout_s=30)
+    assert default.llm._client._client.timeout.read == 5.0
+    assert slow.llm._client._client.timeout.read == 30.0

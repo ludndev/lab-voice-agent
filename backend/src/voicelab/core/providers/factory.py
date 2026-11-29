@@ -21,18 +21,30 @@ from ipaddress import ip_address
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictStr,
+    ValidationError,
+    field_validator,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voicelab.core.agent_profile import AgentLanguage
 from voicelab.core.config import Settings
-from voicelab.core.models import ProviderConfig, ProviderKind
-from voicelab.core.providers.resolve import ResolvedProvider, resolve_provider
+from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset
+from voicelab.core.providers.resolve import (
+    DEFAULT_LANGUAGE,
+    effective_preset,
+    normalize_base_url,
+    resolve_provider,
+)
 
 if TYPE_CHECKING:
     from livekit.plugins import openai as lk_openai
 
-DEFAULT_LANGUAGE = AgentLanguage.FR.value
 METADATA_VERSION = 1
 # Same limits as the `provider_config` columns.
 MAX_BASE_URL_LEN = 500
@@ -41,31 +53,6 @@ MAX_VOICE_LEN = 100
 MAX_PRESET_LEN = 32
 # Sent to endpoints that ignore the key (Ollama, Speaches...). Not a secret.
 KEYLESS_PLACEHOLDER = "not-needed"
-
-# Defaults used only when neither the database row nor the environment gives a value.
-# Data, easy to edit. Keys: preset -> kind -> {"base_url", "model", "voice": {language: voice}}.
-# `cloud-start` has no STT/TTS default: the owner has not chosen the cloud provider yet
-# (T-000, see docs/providers.md). `mixed` and `custom` have no defaults on purpose.
-PRESET_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
-    "cloud-start": {
-        "llm": {"base_url": "https://openrouter.ai/api/v1"},
-        # PLACEHOLDER (owner decision pending): no stt/tts base_url or model.
-        "tts": {"voice": {"fr": "alloy", "en": "alloy"}},
-    },
-    "local": {
-        # PLACEHOLDER(T-061): service names and models are to be confirmed against the compose
-        # profile `local-models` and measured on the owner's hardware (T-060).
-        "llm": {"base_url": "http://ollama:11434/v1"},
-        "stt": {"base_url": "http://speaches:8000/v1"},
-        "tts": {
-            "base_url": "http://speaches:8000/v1",
-            # PLACEHOLDER(T-061): voice ids depend on the TTS server (Kokoro, Piper).
-            "voice": {"fr": "ff_siwis", "en": "af_heart"},
-        },
-    },
-    "mixed": {},
-    "custom": {},
-}
 
 _LOOPBACK_NAMES = {"localhost", "host.docker.internal"}
 
@@ -90,8 +77,11 @@ class ResolvedEndpoint:
         out: list[str] = []
         if not self.base_url:
             out.append(f"{self.kind}: base_url is not set")
-        elif not _valid_url(self.base_url):
-            out.append(f"{self.kind}: base_url must be an http(s) URL")
+        else:
+            try:
+                normalize_base_url(self.base_url)
+            except ValueError as exc:  # messages never contain the value
+                out.append(f"{self.kind}: {exc}")
         if not self.model:
             out.append(f"{self.kind}: model is not set")
         return out
@@ -128,7 +118,10 @@ class ResolvedProviderSet:
                 # Field paths and messages only: input values may be anything.
                 details = exc.errors(include_input=False, include_context=False, include_url=False)
                 where = "; ".join(
-                    f"{'.'.join(str(p) for p in e['loc']) or 'metadata'}: {e['msg']}"
+                    # Unknown field names are caller-controlled: do not echo them.
+                    "unknown field not allowed"
+                    if e["type"] == "extra_forbidden"
+                    else f"{'.'.join(str(p) for p in e['loc']) or 'metadata'}: {e['msg']}"
                     for e in details
                 )
             else:
@@ -160,6 +153,18 @@ class _EndpointModel(BaseModel):
     model: StrictStr | None = Field(max_length=MAX_MODEL_LEN)
     voice: StrictStr | None = Field(max_length=MAX_VOICE_LEN)
     has_key: StrictBool
+
+    @field_validator("preset")
+    @classmethod
+    def _check_preset(cls, value: str) -> str:
+        if value not in {p.value for p in ProviderPreset}:
+            raise ValueError("preset is not a known preset")
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str | None) -> str | None:
+        return normalize_base_url(value)
 
 
 class _MetadataModel(BaseModel):
@@ -199,11 +204,6 @@ def _endpoint_from(kind: ProviderKind, language: str, m: _EndpointModel) -> Reso
 # --- resolution ---------------------------------------------------------------------------
 
 
-def _valid_url(url: str) -> bool:
-    parsed = urlparse(url)
-    return parsed.scheme in ("http", "https") and bool(parsed.hostname)
-
-
 def _check_language(language: str) -> str:
     value = language.strip().lower() if isinstance(language, str) else ""
     if value not in {lang.value for lang in AgentLanguage}:
@@ -212,32 +212,24 @@ def _check_language(language: str) -> str:
     return value
 
 
-def _preset_default(preset: str, kind: ProviderKind, field: str, language: str) -> str | None:
-    value = PRESET_DEFAULTS.get(preset, {}).get(kind.value, {}).get(field)
-    if isinstance(value, dict):
-        value = value.get(language)
-    return value if isinstance(value, str) and value else None
-
-
 def _endpoint(
     kind: ProviderKind,
     row: ProviderConfig | None,
     settings: Settings,
     language: str,
 ) -> ResolvedEndpoint:
-    preset = (row.preset if row and row.preset else "custom").strip() or "custom"
-    r: ResolvedProvider = resolve_provider(kind, row, settings)
-    base_url = r.base_url or _preset_default(preset, kind, "base_url", language)
-    model = r.model or _preset_default(preset, kind, "model", language)
-    voice = None
-    if kind is ProviderKind.TTS:
-        voice = r.voice or _preset_default(preset, kind, "voice", language)
+    # Same three-layer resolution as the admin view (row, environment, preset default).
+    r = resolve_provider(kind, row, settings, language)
+    try:
+        base_url = normalize_base_url(r.base_url)
+    except ValueError:
+        base_url = r.base_url  # reported by `problems()`, without the value
     return ResolvedEndpoint(
         kind=kind.value,
-        preset=preset,
+        preset=effective_preset(row).value,
         base_url=base_url,
-        model=model,
-        voice=voice,
+        model=r.model,
+        voice=r.voice,
         language=language,
         has_key=settings.provider_key_present(kind.value),
     )
@@ -248,8 +240,9 @@ async def resolve_all(
 ) -> ResolvedProviderSet:
     """Read the three `provider_config` rows now and merge them with the environment.
 
-    Precedence per field: row value, then environment, then `PRESET_DEFAULTS`. Blank counts as
-    unset. Nothing is cached: call it at the start of every call to honour admin changes.
+    Precedence per field: row value, then environment, then `PRESET_DEFAULTS` (resolve.py).
+    Blank counts as unset. Nothing is cached: call it at the start of every call to honour
+    admin changes.
     """
     lang = _check_language(language)
     endpoints: dict[ProviderKind, ResolvedEndpoint] = {}
@@ -269,13 +262,18 @@ async def resolve_all(
 
 
 def _is_local_endpoint(base_url: str) -> bool:
-    """Loopback, private IPs and single-label hosts (compose service names): no key expected."""
+    """Loopback, private IP literals and dotless service names (compose): no key expected.
+
+    Public (global) addresses, link-local ones (169.254.x, fe80::) and anything that is not
+    clearly local need a key."""
     host = (urlparse(base_url).hostname or "").lower()
-    if host in _LOOPBACK_NAMES or "." not in host:
-        return bool(host)
+    if not host:
+        return False
     try:
         ip = ip_address(host)
     except ValueError:
+        return host in _LOOPBACK_NAMES or "." not in host
+    if ip.is_global or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         return False
     return ip.is_private or ip.is_loopback
 
@@ -291,13 +289,18 @@ def _api_key(endpoint: ResolvedEndpoint, settings: Settings, env_name: str) -> s
 
 
 def build_livekit_providers(
-    resolved: ResolvedProviderSet, settings: Settings, language: str | None = None
+    resolved: ResolvedProviderSet,
+    settings: Settings,
+    language: str | None = None,
+    llm_read_timeout_s: float | None = None,
 ) -> LiveKitProviders:
     """Build the LiveKit Agents LLM, STT and TTS (OpenAI-compatible) for `resolved`.
 
     Keys are read from `settings` (the environment of this process). A missing base_url, model
     or non-local key raises `ProviderBuildError`. `language` overrides `resolved.language`
     (STT language; it also selects the TTS default voice at resolution time, not here).
+    `llm_read_timeout_s` raises the LLM read timeout (plugin default 5 s) for slow CPU-only local
+    models; the STT and TTS plugins do not expose their timeouts.
     """
     lang = _check_language(language) if language is not None else resolved.language
     if language is not None and lang != resolved.language:
@@ -318,6 +321,8 @@ def build_livekit_providers(
     stt_key = _api_key(resolved.stt, settings, "STT_API_KEY")
     tts_key = _api_key(resolved.tts, settings, "TTS_API_KEY")
 
+    # The plugin types its timeout with `httpx2` (a transitive dependency), not `httpx`.
+    import httpx2
     from livekit.plugins import openai  # lazy: heavy, and not needed by the API process
 
     assert resolved.llm.base_url and resolved.llm.model
@@ -326,7 +331,14 @@ def build_livekit_providers(
     try:
         return LiveKitProviders(
             llm=openai.LLM(
-                model=resolved.llm.model, base_url=resolved.llm.base_url, api_key=llm_key
+                model=resolved.llm.model,
+                base_url=resolved.llm.base_url,
+                api_key=llm_key,
+                timeout=(
+                    httpx2.Timeout(connect=15.0, read=llm_read_timeout_s, write=5.0, pool=5.0)
+                    if llm_read_timeout_s
+                    else None
+                ),
             ),
             stt=openai.STT(
                 model=resolved.stt.model,

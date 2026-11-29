@@ -16,3 +16,5 @@
 | [T-038](T-038-join-page.md) | Production /join page: mic, level meter, mute, hangup, captions | pr | T-031, T-035 | todo |
 | [T-037](T-037-dockerfiles-compose-core.md) | Dockerfile.api (with admin build stage), Dockerfile.agent, compose api+agent+livekit, LiveKit webhook wiring | pr | T-005, T-033, T-035 | todo |
 | [T-036](T-036-voice-e2e.md) | 2-minute voice acceptance run (cloud-start) | manual | T-000, T-005, T-033, T-034, T-037, T-038 | todo |
+
+**Open dependency.** T-033 and T-060 need the owner's answer on the V1 cloud STT/TTS provider (see `docs/providers.md`); T-032 sets no STT/TTS default until then.

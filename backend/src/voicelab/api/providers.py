@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Annotated, Any
-from urllib.parse import urlsplit
 
 from fastapi import Body
 from fastapi.exceptions import RequestValidationError
@@ -18,39 +17,12 @@ from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
 from voicelab.core.config import Settings
 from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset, utcnow
-from voicelab.core.providers.resolve import resolve_provider
+from voicelab.core.providers.resolve import effective_preset, normalize_base_url, resolve_provider
 
 router = v1_router(tags=["providers"])
 
-MAX_URL_LEN = 500
 MAX_MODEL_LEN = 200
 MAX_VOICE_LEN = 100
-
-
-def normalize_base_url(value: str | None) -> str | None:
-    """http(s) only, no userinfo, query or fragment; lowercase scheme and host; no trailing
-    slash. Blank means unset. Error messages never contain the value."""
-    if value is None or not value.strip():
-        return None
-    value = value.strip()
-    if len(value) > MAX_URL_LEN:
-        raise ValueError(f"base_url must be at most {MAX_URL_LEN} characters")
-    if any(c.isspace() or ord(c) < 32 for c in value):
-        raise ValueError("base_url must not contain spaces or control characters")
-    try:
-        parts = urlsplit(value)
-        _ = parts.port  # raises on an invalid port
-    except ValueError:
-        raise ValueError("base_url is not a valid URL") from None
-    if parts.scheme.lower() not in ("http", "https"):
-        raise ValueError("base_url must start with http:// or https://")
-    if not parts.hostname:
-        raise ValueError("base_url must contain a host")
-    if "@" in parts.netloc:
-        raise ValueError("base_url must not contain credentials")
-    if parts.query or parts.fragment:
-        raise ValueError("base_url must not contain a query string or a fragment")
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}{parts.path.rstrip('/')}"
 
 
 def _blank_to_none(value: str | None, name: str, max_len: int) -> str | None:
@@ -191,10 +163,7 @@ def provider_view(
     kind: ProviderKind, row: ProviderConfig | None, settings: Settings
 ) -> ProviderOut:
     resolved = resolve_provider(kind, row, settings)
-    try:
-        preset = ProviderPreset(row.preset) if row else ProviderPreset.CLOUD_START
-    except ValueError:
-        preset = ProviderPreset.CUSTOM
+    preset = effective_preset(row)
     return ProviderOut(
         kind=kind,
         preset=preset,

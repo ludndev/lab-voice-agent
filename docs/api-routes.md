@@ -51,7 +51,7 @@ Corps du `PUT` (remplacement complet, `extra = forbid`) :
 - `model`, `voice` : vides devenant `NULL`. `voice` est refusée (`422`) pour `llm` et `stt`.
 - **Aucun champ de clé d'API** : `api_key` ou tout autre champ inconnu est refusé, et aucune réponse n'en contient.
 
-Réponse : `kind`, `preset`, valeurs stockées, `key_present` (`LLM_API_KEY`, `STT_API_KEY`, `TTS_API_KEY` définie ou non), `effective` (valeurs résolues par `core/providers/resolve.py` : base de données, sinon environnement), `last_test`, `updated_at`.
+Réponse : `kind`, `preset`, valeurs stockées, `key_present` (`LLM_API_KEY`, `STT_API_KEY`, `TTS_API_KEY` définie ou non), `effective` (valeurs résolues par `core/providers/resolve.py` : base de données, sinon environnement, sinon défaut du preset ; une ligne absente vaut `cloud-start`), `last_test`, `updated_at`.
 
 ## `GET /v1/settings`
 

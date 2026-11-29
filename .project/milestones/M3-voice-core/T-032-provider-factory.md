@@ -16,3 +16,6 @@ Factory tests for cloud-start, local, mixed presets.
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes
+- The factory is delivered, but the owner has not yet chosen the V1 cloud STT/TTS provider (options in `docs/providers.md`, question in `docs/decisions.md`). T-033 (agent worker) and T-060 (local models) depend on that answer.
