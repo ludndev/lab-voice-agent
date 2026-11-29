@@ -103,9 +103,9 @@ class ProviderConfig(Base):
     model: Mapped[str | None] = mapped_column(String(200), nullable=True)
     voice: Mapped[str | None] = mapped_column(String(100), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
-    last_test: Mapped[dict[str, Any] | None] = mapped_column(
-        MutableDict.as_mutable(JSON), nullable=True
-    )
+    # Plain JSON, not MutableDict: a stored non-dict must load (readers tolerate it) and the
+    # writer always assigns a whole new dict.
+    last_test: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
 
 class Call(Base):
