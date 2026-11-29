@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-002
 - **Branch:** `feat/t-005-livekit-dev`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 deploy/livekit.yaml, minimal deploy/docker-compose.yml with the livekit service only, `make livekit-dev`, docs/runbook.md section on HTTPS (tunnel or Traefik) and wss://, ports, TURN over TLS 443 for mobile networks. Needed by the spike and by the M3 gate.
