@@ -2,7 +2,7 @@
 
 - Source: Earlier plan review rounds
 - Severity: low
-- Status: todo
+- Status: done
 
 ## Description
 Generated migrations that use `UTCDateTime` need `voicelab.core.models` imported. A note exists in T-020 but not as a tracked item.

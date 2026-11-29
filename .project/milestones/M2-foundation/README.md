@@ -6,7 +6,7 @@
 
 | ID | Title | Type | Depends on | Status |
 | --- | --- | --- | --- | --- |
-| [T-020](T-020-config-db-alembic.md) | Settings (pydantic-settings), async SQLAlchemy, Alembic migrations, seed defaults | pr | T-000, T-003 | todo |
+| [T-020](T-020-config-db-alembic.md) | Settings (pydantic-settings), async SQLAlchemy, Alembic migrations, seed defaults | pr | T-000, T-003 | done |
 | [T-021](T-021-app-auth-errors.md) | App factory, Bearer auth, problem+json errors, structlog, CORS, /healthz /readyz | pr | T-020 | todo |
 | [T-022](T-022-config-routes.md) | /v1/status, /v1/agent, /v1/providers GET/PUT (with preset), /v1/settings | pr | T-021 | todo |
 | [T-024](T-024-provider-test-route.md) | POST /v1/providers/{kind}/test (real LLM/STT/TTS probes) | pr | T-022 | todo |

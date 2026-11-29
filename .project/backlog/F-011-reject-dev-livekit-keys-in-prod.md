@@ -2,7 +2,7 @@
 
 - Source: Earlier plan review rounds
 - Severity: low
-- Status: todo
+- Status: done
 
 ## Description
 The dev key/secret are public defaults; running with them in production would be insecure. Related ticket: T-020.

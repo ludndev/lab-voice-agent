@@ -40,8 +40,13 @@ dev-agent: ## Run the LiveKit agent worker in dev mode (after T-033)
 dev-admin: ## Run the admin UI with next dev (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm dev; else echo "skip (admin/ not present yet)"; fi
 
+##@ Database
+.PHONY: migrate
+migrate: ## Apply Alembic migrations (alembic upgrade head, DATABASE_URL from .env)
+	$(UV) alembic upgrade head
+
 ##@ Quality
-.PHONY: test lint lint-backend format typecheck check pre-commit
+.PHONY: testlint lint-backend format typecheck check pre-commit
 test: ## Run backend tests
 	$(UV) pytest -q
 

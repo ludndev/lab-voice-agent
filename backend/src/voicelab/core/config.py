@@ -1,0 +1,102 @@
+"""Application settings, read from the environment (and an optional .env file)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import BeforeValidator, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEV_ADMIN_API_KEY = "change-me"
+DEV_LIVEKIT_API_KEY = "devkey"
+DEV_LIVEKIT_API_SECRET = "devsecret-change-me-at-least-32-chars"  # noqa: S105 (public dev default)
+MIN_LIVEKIT_SECRET_LENGTH = 32
+
+
+def _split_comma(value: Any) -> Any:
+    if isinstance(value, str):
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return value
+
+
+# NoDecode: pydantic-settings would otherwise try to parse the value as JSON.
+CommaSeparated = Annotated[list[str], NoDecode, BeforeValidator(_split_comma)]
+
+
+class Settings(BaseSettings):
+    """One field per variable of `.env.example` (names are matched case-insensitively)."""
+
+    model_config = SettingsConfigDict(
+        env_file=("../.env", ".env"),
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,
+        extra="ignore",
+    )
+
+    # App
+    app_env: Literal["dev", "test", "prod"] = "dev"
+    public_base_url: str = "http://localhost:8000"
+    admin_api_key: SecretStr = SecretStr(DEV_ADMIN_API_KEY)
+    # May embed a password (Postgres): kept out of repr.
+    database_url: str = Field(default="sqlite+aiosqlite:///./data/voicelab.db", repr=False)
+    cors_origins: CommaSeparated = []
+    transcript_retention_days: int = Field(default=30, ge=0)
+
+    # Slack
+    slack_bot_token: SecretStr = SecretStr("")
+    slack_app_token: SecretStr = SecretStr("")
+    slack_signing_secret: SecretStr = SecretStr("")
+    slack_allowed_user_ids: CommaSeparated = []
+
+    # LiveKit
+    livekit_url: str = "ws://livekit:7880"
+    livekit_public_url: str = "ws://localhost:7880"
+    livekit_node_ip: str | None = None
+    livekit_api_key: str = DEV_LIVEKIT_API_KEY
+    livekit_api_secret: SecretStr = SecretStr(DEV_LIVEKIT_API_SECRET)
+
+    # Models (OpenAI-compatible endpoints)
+    llm_base_url: str = "https://openrouter.ai/api/v1"
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model: str = ""
+    stt_base_url: str = ""
+    stt_api_key: SecretStr = SecretStr("")
+    stt_model: str = ""
+    tts_base_url: str = ""
+    tts_api_key: SecretStr = SecretStr("")
+    tts_model: str = ""
+    tts_voice: str = ""
+    local_llm_model: str = "qwen2.5:1.5b"
+
+    @model_validator(mode="after")
+    def _refuse_dev_defaults_in_prod(self) -> Self:
+        if self.app_env != "prod":
+            return self
+        problems: list[str] = []
+        if self.admin_api_key.get_secret_value() == DEV_ADMIN_API_KEY:
+            problems.append("ADMIN_API_KEY must not be the dev default")
+        if self.livekit_api_key == DEV_LIVEKIT_API_KEY:
+            problems.append("LIVEKIT_API_KEY must not be the dev default")
+        secret = self.livekit_api_secret.get_secret_value()
+        if secret.startswith("devsecret"):
+            problems.append("LIVEKIT_API_SECRET must not be the dev default")
+        elif len(secret) < MIN_LIVEKIT_SECRET_LENGTH:
+            problems.append(
+                f"LIVEKIT_API_SECRET must be at least {MIN_LIVEKIT_SECRET_LENGTH} chars"
+            )
+        if not self.public_base_url.startswith("https://"):
+            problems.append("PUBLIC_BASE_URL must use https:// in production")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+    def provider_key_present(self, kind: str) -> bool:
+        """True when the API key of a provider (`llm`, `stt`, `tts`) is set in the environment."""
+        keys = {"llm": self.llm_api_key, "stt": self.stt_api_key, "tts": self.tts_api_key}
+        return bool(keys[kind].get_secret_value())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
