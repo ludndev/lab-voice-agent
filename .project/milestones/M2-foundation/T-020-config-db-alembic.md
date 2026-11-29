@@ -9,6 +9,9 @@
 ## Scope
 core/config.py with all env vars of the prompt plus TRANSCRIPT_RETENTION_DAYS (and a test that .env.example and Settings stay in sync), core/db.py (SQLite default, Postgres via DATABASE_URL), initial migration, seed of agent_profile and provider_config.
 
+## Notes
+The `UTCDateTime` column type must be importable from generated migrations: add `import voicelab.core.models` to `alembic/script.py.mako` (or a `render_item` hook in `env.py`). The engine must also enable `PRAGMA foreign_keys=ON`, WAL and `busy_timeout` on every SQLite connection.
+
 ## Acceptance
 Migration up/down tested on SQLite; settings tests; no secret in logs.
 

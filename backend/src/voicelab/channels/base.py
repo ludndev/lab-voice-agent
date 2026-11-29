@@ -65,9 +65,12 @@ class Channel(Protocol):
 
     async def status(self) -> ChannelStatus: ...
 
-    async def register_call(self, *, call_id: str, join_url: str, title: str, user_id: str) -> str:
+    async def register_call(
+        self, *, call_id: str, join_url: str, title: str, user_id: str
+    ) -> str | None:
         """Register the call with the chat platform; returns the platform call id
-        (Slack `calls.add` -> call.id)."""
+        (Slack `calls.add` -> call.id), or None when the platform cannot create the call on
+        its own (Phase 0 question 4): the caller then posts the fallback button."""
         ...
 
     async def post_call_card(
