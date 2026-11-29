@@ -9,6 +9,9 @@
 ## Scope
 core/services/calls.py transitions (ringing/active/completed/missed/rejected/failed), single-use 5-min join key (hash only, 410 on reuse/expiry), and a no-op `web` channel adapter (dev/test only) so a call and its join_url can be created before any Slack adapter exists.
 
+## Notes
+Creates `voicelab/core/channels.py` (the `dict[str, Channel]` registry), see `docs/architecture.md`.
+
 ## Acceptance
 Unit tests: state machine, key single-use/expiry, web channel.
 

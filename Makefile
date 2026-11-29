@@ -45,8 +45,8 @@ dev-admin: ## Run the admin UI with next dev (after T-035)
 test: ## Run backend tests
 	$(UV) pytest -q
 
-lint-backend: ## Lint backend only (ruff)
-	$(UV) ruff check . && $(UV) ruff format --check .
+lint-backend: ## Lint backend and scripts (ruff)
+	$(UV) ruff check . ../scripts && $(UV) ruff format --check . ../scripts
 
 lint: lint-backend ## Lint backend (ruff) and admin (eslint, tsc)
 	@if [ -f admin/package.json ]; then cd admin && pnpm lint && pnpm typecheck; else echo "skip admin lint (admin/ not present yet)"; fi
@@ -79,7 +79,12 @@ build-admin: ## Build the static admin export (admin/out) (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm build; else echo "skip (admin/ not present yet)"; fi
 
 ##@ Docker
-.PHONY: build up down logs ps up-local down-local pull-models
+.PHONY: livekit-dev build up down logs ps up-local down-local pull-models
+livekit-dev: ## Start only the dev LiveKit server (docker compose)
+	@if [ -f deploy/docker-compose.yml ]; then \
+		if [ -f .env ]; then $(COMPOSE) up -d livekit; else echo ".env missing: run make env"; exit 1; fi; \
+	else echo "skip: deploy/docker-compose.yml not present yet"; fi
+
 build: ## Build Docker images (after T-037)
 	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) build; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
@@ -105,12 +110,15 @@ pull-models: ## Pull the lightweight local LLM into Ollama
 	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
 ##@ Tools
-.PHONY: bench slack-spike clean
+.PHONY: bench slack-spike join-test clean
 bench: ## Benchmark LLM/STT/TTS latency (cloud vs local) (after T-062)
 	@if [ -f scripts/bench_latency.py ]; then $(UV) python ../scripts/bench_latency.py; else echo "skip (scripts/bench_latency.py not present yet)"; fi
 
 slack-spike: ## Phase 0: run the Slack Calls API spike script (after T-010)
 	@if [ -f scripts/slack_spike.py ]; then $(UV) python ../scripts/slack_spike.py; else echo "skip (scripts/slack_spike.py not present yet)"; fi
+
+join-test: ## Phase 0: serve the throwaway join test page on http://localhost:8080 (T-011)
+	$(UV) python ../scripts/serve_join_test.py
 
 clean: ## Remove caches and build output
 	rm -rf admin/out admin/.next backend/.pytest_cache backend/.ruff_cache .ruff_cache

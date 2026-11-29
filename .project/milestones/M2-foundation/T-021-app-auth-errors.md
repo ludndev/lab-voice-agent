@@ -9,6 +9,9 @@
 ## Scope
 api/main.py (docs_url/redoc_url None), HTTP Bearer security scheme, RFC 9457 errors with stable codes, JSON logs with call_id correlation, redaction of secrets/transcripts.
 
+## Notes
+Also creates `voicelab/api/registry.py` (the `ROUTERS` list that `main.py` iterates, StaticFiles mount kept last), see `docs/architecture.md`.
+
 ## Acceptance
 401 on bad key; problem+json shape tested; logs never contain tokens.
 

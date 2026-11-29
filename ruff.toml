@@ -1,0 +1,2 @@
+# Applies to files outside backend/ (scripts/); backend/ keeps its own pyproject.toml settings.
+extend = "backend/pyproject.toml"
