@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search.
+channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search; permanent Slack error sets call to failed with an explicit event. Single worker for Socket Mode.
 
 ## Acceptance
 WebClient mocked; fixtures for payloads; no network in tests.

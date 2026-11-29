@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Routes with stable camelCase operation_ids, summaries, tags, model examples. Provider test endpoint performs real LLM/STT/TTS calls with latency, stores last_test. Keys only from env: expose key present/absent.
+Routes with stable camelCase operation_ids, summaries, tags, model examples. Also GET /v1/settings (public URL, retention, version, channel status and allowlist) feeding the admin channels and settings pages. Provider test endpoint performs real LLM/STT/TTS calls with latency, stores last_test. Keys only from env: expose key present/absent.
 
 ## Acceptance
 API tests via httpx.AsyncClient; provider tests use respx-style mocks.

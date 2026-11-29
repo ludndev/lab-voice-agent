@@ -1,13 +1,13 @@
 # T-082 — (Optional, Phase 6) HTTP Brain interface
 
 - **Milestone:** M8 · Acceptance, security and hardening
-- **Type:** manual  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-081
-- **Branch:** `ops/t-082-brain-interface`
+- **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
+- **Depends on:** T-080
+- **Branch:** `feat/t-082-brain-interface`
 - **Status:** todo
 
 ## Scope
-Only after user validation.
+Only after the user validates Phase 6. Status stays deferred until then.
 
 ## Acceptance
 Deferred.

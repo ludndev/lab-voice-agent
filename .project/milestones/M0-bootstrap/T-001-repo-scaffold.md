@@ -10,7 +10,7 @@
 backend/pyproject.toml + uv.lock (Python 3.12, deps pinned to current PyPI versions), Makefile with default `help` and grouped targets, .gitignore, .pre-commit-config.yaml (ruff, gitleaks, hygiene), .env.example fully commented, package skeleton `voicelab/{api,agent,channels,core}`.
 
 ## Acceptance
-`make` prints grouped help; `make install lint typecheck test` pass; `pre-commit run --all-files` passes; no secret committed.
+Makefile and CI steps skip a stage whose directory does not exist yet (admin/, openapi script, Dockerfiles) so `make check` is green from day one. `make` prints grouped help; `make install lint typecheck test` pass; `pre-commit run --all-files` passes; no secret committed.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

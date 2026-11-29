@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Dockerfile.api (pnpm build then python image copying out/), Dockerfile.agent, non-root, uv frozen sync, .dockerignore.
+Dockerfile.api (pnpm build then python image copying out/), Dockerfile.agent (download-files for silero/turn-detector models), non-root, uv frozen sync, .dockerignore; adds the path-filtered docker CI job.
 
 ## Acceptance
 `docker build` succeeds in CI.

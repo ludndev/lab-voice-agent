@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-/openapi.json, /scalar (include_in_schema=False), scripts/export_openapi.py with --check, openapi.json at repo root.
+/openapi.json, /scalar (include_in_schema=False), scripts/export_openapi.py with --check, openapi.json at repo root; adds the openapi CI job. Rule: openapi.json and schema.d.ts are regenerated after every rebase, never merged by hand.
 
 ## Acceptance
 Scalar lists all endpoints; `make openapi-check` fails when stale.

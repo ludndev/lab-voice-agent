@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-core/services/calls.py: ringing/active/completed/missed/rejected/failed transitions, single-use 5-min join key (hash only), room call-<id>, explicit dispatch of `voice-agent`, 60s missed timer. Read current livekit-api docs first.
+core/services/calls.py: ringing/active/completed/missed/rejected/failed transitions, single-use 5-min join key (hash only), room call-<id>, explicit dispatch of `voice-agent`, 60s missed timer, room deleted and channel call ended on missed/rejected/failed (no orphan room), startup sweep of stale ringing/active rows (timers are in-process). Read current livekit-api docs first.
 
 ## Acceptance
 Unit tests: state machine, key single-use/expiry (410), missed timeout.

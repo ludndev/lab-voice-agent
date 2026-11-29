@@ -1,13 +1,13 @@
-# T-081 — Whole-repo adversarial audit and fix pass
+# T-081 — Cross-cutting adversarial audit (security, docs vs reality)
 
 - **Milestone:** M8 · Acceptance, security and hardening
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-080, T-072
+- **Depends on:** T-072, T-083
 - **Branch:** `feat/t-081-final-audit`
 - **Status:** todo
 
 ## Scope
-Independent Opus reviewers on security, correctness, docs vs reality.
+Only cross-cutting concerns; per-PR reviews already covered the rest. Independent Opus reviewers.
 
 ## Acceptance
 No open high-severity finding.

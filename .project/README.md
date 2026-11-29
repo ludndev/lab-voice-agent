@@ -9,18 +9,23 @@ This folder is the single place where the work is planned and tracked.
 
 ## Rules
 
-1. **Nothing is pushed to `main` directly.** Every change lands through a pull request (one bootstrap commit on an empty repo was the only exception).
-2. One branch per ticket (`feat/t-xxx-slug`), created from the latest `main`. Conventional commits, in English.
-3. **Plan validation:** this plan was challenged by an adversarial Opus reviewer before any code was written (see `plan-review.md`). Plan changes are PRs too.
-4. **PR review loop (mandatory, before every merge):**
-   1. Open the PR (template in `.github/pull_request_template.md`); CI must run.
-   2. Launch an *adversarial reviewer* (fresh Opus agent, given only the diff and the ticket, not the author's reasoning). It tries to break the change: correctness, security, API-doc conformance, test gaps, spec drift.
-   3. Verdict is `APPROVE` or `CHANGES_REQUESTED` with findings. On `CHANGES_REQUESTED`, fix, push, and re-run a **new** reviewer. Repeat until `APPROVE` and CI green. After 5 rounds without approval, stop and report to the user.
-   4. Merge by squash, then delete the branch and mark the ticket `done`.
-5. Respect the gates between milestones. A failed gate means stop and report, not work around. M1 (Slack spike) needs the user's workspace; later Slack work stays blocked until its gate is answered.
-6. Before code that depends on Slack Calls API, LiveKit Agents, scalar-fastapi, OpenRouter, Ollama or Next.js static export: read the current official docs and record the URLs in `docs/`.
-7. No secrets in the repo; never log tokens, keys or transcripts; never disable TLS or signature checks.
+1. **Nothing is pushed to `main` directly.** Every change lands through a pull request (one bootstrap README commit on the empty repo was the only exception). Branch protection on `main` (PR required, required checks, no force-push, linear history) is enabled by the user once CI exists (manual step in T-002).
+2. One branch per ticket, created from the latest `main` **after its dependencies have merged** (no stacked PRs): `feat/t-xxx-slug` for `pr` tickets, `docs/t-xxx-slug` for evidence PRs of `manual` tickets. Conventional commits, in English. Docs for the user are in French; code, identifiers and commits in English.
+3. **Plan validation:** this plan was challenged by adversarial Opus reviewers before any code was written. The rounds are logged in `plan-review.md`. Plan changes are PRs too.
+4. **Bootstrap exception:** T-000 to T-004 merge before CI exists; for them the review loop alone gates the merge. From T-002 on, CI must be green.
+5. **PR review loop (mandatory, before every merge):**
+   1. Open the PR (template from T-004; until then, fill in scope, ticket, tests, risks). CI must run once it exists.
+   2. Launch an *adversarial reviewer*: a fresh Opus agent given the diff, the ticket, and the relevant section of the build brief (so it can detect spec drift), never the author's reasoning. It tries to break the change: correctness, security, API-doc conformance, test gaps.
+   3. The verdict is posted as a PR comment (auditable). `APPROVE` or `CHANGES_REQUESTED`. Only **high and medium** findings block; low findings become follow-up tickets. The author may rebut a finding with evidence; after 2 rounds of disagreement on the same finding, the user decides.
+   4. On `CHANGES_REQUESTED`: fix, push, launch a **new** reviewer. After a rebase that changes code (not just regenerated `uv.lock`, `openapi.json`, `schema.d.ts`), review again. After 5 rounds without APPROVE, stop and report to the user.
+   5. Merge by squash only when the last verdict is APPROVE and CI is green. Then delete the branch.
+6. **Status tracking:** `todo` and `done` live in the ticket file (updated in the delivering PR); `in-progress` and `in-review` are tracked by branch/PR state.
+7. **Hot files:** `openapi.json`, `admin/src/api/schema.d.ts` and `uv.lock` are never merged by hand: regenerate after rebase. Routers register through one registry file, so parallel tickets do not edit `api/main.py`. Merge one PR at a time in that area.
+8. Respect the gates between milestones. A failed gate means stop and report. M2 and M3 are built offline while the M1 go/no-go (needs the user's Slack workspace) is open; if Q1 or Q2 fails, M4 is dropped.
+9. Before code that depends on Slack Calls API, LiveKit Agents, scalar-fastapi, OpenRouter, Ollama or Next.js static export: read the current official docs and record the URLs in `docs/`. Pin dependency versions.
+10. No secrets in the repo; never log tokens, keys or transcripts; never disable TLS or signature checks.
+11. At the end of each milestone, post a summary of at most ten lines to the user: what works, what fails, the decision to take.
 
 ## Execution model
 
-The lead agent plans, opens PRs, runs review loops and merges. Implementation is delegated to parallel sub-agents on disjoint directories. Each sub-agent works on its own ticket branch. Reviewers are always fresh agents.
+The lead agent plans, opens PRs, runs review loops and merges. Implementation is delegated to parallel sub-agents on disjoint directories, each on its own ticket branch. Reviewers are always fresh agents, and the author never reviews its own PR.

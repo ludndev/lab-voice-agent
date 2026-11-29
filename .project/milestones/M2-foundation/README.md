@@ -1,6 +1,6 @@
 # M2 · Phase 1 — Foundation
 
-**Goal.** FastAPI backbone: config, DB, auth, errors, status, agent/provider config, OpenAPI + Scalar.
+**Goal.** FastAPI backbone: config, DB, auth, errors, status, agent/provider config, OpenAPI + Scalar. M2 and M3 are buildable offline while the M1 go/no-go is still open (user agrees by approving this plan); if Q1 or Q2 fails, M4 is dropped.
 
 **Gate.** Scalar lists every foundation endpoint; CI green.
 

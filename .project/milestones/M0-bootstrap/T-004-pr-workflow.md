@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-.github/pull_request_template.md, docs/contributing.md (branching, conventional commits, review loop, merge rules), docs/review-checklist.md (what the adversarial reviewer must attack).
+.github/pull_request_template.md, docs/contributing.md (branching, conventional commits, review loop, merge rules), docs/review-checklist.md (what the adversarial reviewer must attack). User-facing docs are in French, code and commits in English.
 
 ## Acceptance
 Template renders; procedure matches .project/README.md.

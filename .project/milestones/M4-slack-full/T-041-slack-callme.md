@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Ack <3s, create call, post card or respond in_channel, polite refusal for non-allowed users, rejected status.
+Ack <3s, create call, post card or respond in_channel, polite refusal for non-allowed users, rejected status. link_shared handled only if the spike shows it is needed.
 
 ## Acceptance
 Handler tests with fixtures.

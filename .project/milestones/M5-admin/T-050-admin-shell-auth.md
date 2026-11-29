@@ -1,13 +1,13 @@
-# T-050 — Admin scaffold, static export config, generated API client, auth screen
+# T-050 — Admin shell, layout, navigation, auth screen on top of the T-035 scaffold
 
 - **Milestone:** M5 · Phase 4 — Admin UI
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-023, T-035
-- **Branch:** `feat/t-050-admin-scaffold-client`
+- **Branch:** `feat/t-050-admin-shell-auth`
 - **Status:** todo
 
 ## Scope
-Next.js App Router, strict TS, Tailwind, output export, config.json, openapi-typescript + openapi-fetch, sessionStorage key.
+Tailwind layout, FR navigation, admin-key screen (sessionStorage, never localStorage), typed client usage. No second scaffold.
 
 ## Acceptance
 `pnpm build` yields out/; `pnpm gen:api` no diff.

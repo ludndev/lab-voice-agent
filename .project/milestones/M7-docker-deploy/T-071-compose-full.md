@@ -1,16 +1,16 @@
-# T-071 — docker-compose.yml, livekit.yaml, traefik.example.yml
+# T-071 — Full docker-compose.yml (api, agent, livekit), traefik.example.yml
 
 - **Milestone:** M7 · Docker, compose and deployment
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-070
-- **Branch:** `feat/t-071-compose-livekit`
+- **Depends on:** T-070, T-005
+- **Branch:** `feat/t-071-compose-full`
 - **Status:** todo
 
 ## Scope
-Services api/agent/livekit, healthchecks, volumes, ports/TURN notes, optional Traefik labels.
+Adds api and agent to the T-005 compose, healthchecks, volumes, optional Traefik labels.
 
 ## Acceptance
-`docker compose config` valid; services healthy.
+`docker compose config` valid in CI; services healthy verified by the user or CI.
 
 ## Definition of done
 - Tests written and passing; `make check` green.

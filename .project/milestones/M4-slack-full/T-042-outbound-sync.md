@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Phase-0 Q4 fallback implemented (Block Kit button to /join) when app cannot create call alone.
+Adds GET /v1/channels/{channel}/users route. Phase-0 Q4 fallback implemented (Block Kit button to /join) when app cannot create call alone.
 
 ## Acceptance
 Integration test with fake Channel.

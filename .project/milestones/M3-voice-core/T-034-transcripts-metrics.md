@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-transcript_turn + call_event latency (STT/LLM first token/TTS first byte, interruptions); transcript retention setting.
+transcript_turn + call_event latency (STT/LLM first token/TTS first byte, interruptions); transcript retention setting plus purge job.
 
 ## Acceptance
 Turns and metrics visible via GET /v1/calls/{id}.

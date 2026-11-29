@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-`core/models.py`, `channels/base.py` (Channel, CallsPort, StartedCall), docs/architecture.md (call lifecycle, state machine, module ownership), copy of the build prompt under docs/spec/.
+`core/models.py`, `channels/base.py` (Channel, CallsPort, StartedCall), docs/architecture.md in French (call lifecycle, state machine, module ownership, router registry file so parallel tickets do not collide on api/main.py), copy of the build prompt under docs/spec/ (without personal data). DECISION to record here: how the agent process gets config and writes transcripts. Default (a): API puts resolved config (no keys) in dispatch metadata; agent writes transcript_turn/call_event straight to the shared DB (SQLite WAL on a shared volume, or Postgres). Option (b), an internal authenticated API endpoint, changes scope and needs the user's agreement.
 
 ## Acceptance
 Models import cleanly; pyright passes; architecture doc matches the models.

@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-Minimal Next.js scaffold for /join only (admin comes in M5); key consumed only on click.
+Creates the single admin/ Next.js scaffold (export config, config.json, generated API client, lint/typecheck, CI job) plus the /join page; T-050 builds on it. Key consumed only on click.
 
 ## Acceptance
 Page works from out/ without Node; key not consumed on load.
