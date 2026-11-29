@@ -17,3 +17,4 @@ T-000 n'est pas terminé. Restent sans réponse :
 - Espace de travail Slack de test.
 - Clé OpenRouter et modèle LLM à utiliser.
 - Option d'accès HTTPS public (tunnel ou serveur derrière Traefik).
+- Fournisseur STT et TTS cloud de la V1 (T-032) : OpenRouter (une seule clé, compatibilité du plugin LiveKit non démontrée), OpenAI (modèles annoncés dépréciés en 2027) ou Groq pour le STT avec un autre TTS. Options détaillées dans [providers.md](providers.md). Aucun défaut n'est codé tant que le propriétaire n'a pas choisi.
