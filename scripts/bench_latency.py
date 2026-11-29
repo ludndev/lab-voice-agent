@@ -38,12 +38,13 @@ from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from voicelab.core.config import Settings
-from voicelab.core.models import ProviderConfig, ProviderKind
+from voicelab.core.config import Settings, SettingsError, get_settings
+from voicelab.core.models import AgentProfile, ProviderConfig, ProviderKind
 from voicelab.core.providers.probe import (
     TOTAL_TIMEOUT_S,
     ProbeBusy,
@@ -55,6 +56,7 @@ from voicelab.core.providers.resolve import (
     has_forbidden_chars,
     is_local_url,
     normalize_base_url,
+    normalize_language,
     resolve_provider,
 )
 from voicelab.core.providers.results import ProviderTestResult
@@ -67,7 +69,10 @@ KINDS = (ProviderKind.LLM, ProviderKind.STT, ProviderKind.TTS)
 TARGET_CLOUD_MS = 1500
 TARGET_LOCAL_MS = 3000
 # Below this many runs the table shows min / median / max; from here on median and p95.
-P95_MIN_RUNS = 5
+# Statistics by number of successful samples: min / median / max below 5, median and max from 5,
+# median and p95 from 20 (a p95 over fewer samples is just the maximum).
+MINMAX_BELOW = 5
+P95_MIN_SAMPLES = 20
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _BYTES_RE = re.compile(r"(\d+) audio byte")
 
@@ -173,6 +178,18 @@ def _make_endpoint(
 def _finish_target(target: Target) -> Target:
     for kind, endpoint in target.endpoints.items():
         url = endpoint.resolved.base_url
+        # Same rule as the agent factory: a real key never goes over plain http to a non-local host.
+        if (
+            url
+            and endpoint.api_key
+            and not is_local_url(url)
+            and urlsplit(url).scheme.lower() != "https"
+        ):
+            raise BenchError(
+                f"target '{target.name}', {kind.value}: refusing to send an API key over plain "
+                f"http to a non-local host ({_host(url)}); use https, a private address or a "
+                "name with a local suffix"
+            )
         if url and endpoint.api_key is None and not is_local_url(url):
             prefix = _env_prefix(target.name)
             target.notes.append(
@@ -208,13 +225,42 @@ def parse_target_spec(spec: str, env: Mapping[str, str]) -> Target:
     return _finish_target(target)
 
 
-_SECRET_KEY_RE = re.compile(r"key|token|secret|password|authorization", re.IGNORECASE)
+_SECRET_KEY_RE = re.compile(
+    r"key|token|secret|passw|authorization|credential|bearer|cookie", re.IGNORECASE
+)
+_KIND_FIELDS = frozenset({"base_url", "model", "voice"})
+
+
+def _reject_secret_fields(node: Any, *, profile_names: bool = False) -> None:
+    """Refuse a key-like field name anywhere in the file (any nesting level, any case). Profile
+    names (the keys directly under `profiles`) are not field names. Nothing is echoed."""
+    if isinstance(node, dict):
+        for name, child in node.items():
+            if _SECRET_KEY_RE.search(str(name)) and not profile_names:
+                raise BenchError(
+                    "the --config file has a field that looks like a secret: keys are read "
+                    "from the environment (BENCH_<NAME>_<KIND>_API_KEY), never from the file"
+                )
+            _reject_secret_fields(
+                child, profile_names=str(name) == "profiles" and not profile_names
+            )
+    elif isinstance(node, list):
+        for child in node:
+            _reject_secret_fields(child)
+
+
+def _text(value: Any, where: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise BenchError(f"{where} must be a text value")
+    return value
 
 
 def parse_config_file(path: Path, env: Mapping[str, str]) -> dict[str, Target]:
     """JSON or TOML: `{"profiles": {"name": {"llm": {"base_url": ..., "model": ...}, "tts": ...}}}`.
 
-    A key-like field is refused: keys come from the environment only."""
+    Key-like field names are refused at any level: keys come from the environment only."""
     try:
         raw = path.read_bytes()
         data: Any = (
@@ -226,43 +272,40 @@ def parse_config_file(path: Path, env: Mapping[str, str]) -> dict[str, Target]:
         raise BenchError("cannot read the --config file") from None
     except (ValueError, UnicodeDecodeError):  # JSONDecodeError and TOMLDecodeError are ValueError
         raise BenchError("the --config file is not valid JSON or TOML") from None
-    profiles = data.get("profiles") if isinstance(data, dict) else None
+    _reject_secret_fields(data)
+    if not isinstance(data, dict) or set(data) != {"profiles"}:
+        raise BenchError("the --config file must be an object with only a 'profiles' field")
+    profiles = data["profiles"]
     if not isinstance(profiles, dict) or not profiles:
         raise BenchError("the --config file needs a non-empty 'profiles' object")
     targets: dict[str, Target] = {}
-    for name, body in profiles.items():
-        _check_name(str(name))
+    for raw_name, body in profiles.items():
+        name = _check_name(str(raw_name))
         if not isinstance(body, dict) or not body:
             raise BenchError(f"profile '{name}': expected an object with llm, stt or tts")
-        target = Target(str(name))
+        target = Target(name)
         for key, value in body.items():
             if key not in {k.value for k in KINDS}:
-                raise BenchError(f"profile '{name}': unknown field '{str(key)[:30]}'")
-            if not isinstance(value, dict):
-                raise BenchError(f"profile '{name}', {key}: expected an object")
-            for field_name in value:
-                if _SECRET_KEY_RE.search(str(field_name)):
-                    raise BenchError(
-                        f"profile '{name}', {key}: keys are read from the environment "
-                        f"({_env_prefix(str(name))}_{str(key).upper()}_API_KEY), not from the file"
-                    )
-            unknown = set(value) - {"base_url", "model", "voice"}
-            if unknown:
-                raise BenchError(f"profile '{name}', {key}: unknown field")
+                raise BenchError(f"profile '{name}': unknown field (expected llm, stt or tts)")
+            where = f"profile '{name}', {key}"
+            if not isinstance(value, dict) or set(value) - _KIND_FIELDS:
+                raise BenchError(f"{where}: expected an object with base_url, model, voice only")
             kind = ProviderKind(key)
             target.endpoints[kind] = _make_endpoint(
-                str(name),
+                name,
                 kind,
-                str(value.get("base_url") or ""),
-                str(value.get("model") or ""),
-                str(value["voice"]) if value.get("voice") is not None else None,
+                _text(value.get("base_url"), f"{where}: base_url") or "",
+                _text(value.get("model"), f"{where}: model") or "",
+                _text(value.get("voice"), f"{where}: voice"),
                 env,
             )
-        targets[str(name)] = _finish_target(target)
+        targets[name] = _finish_target(target)
     return targets
 
 
-def build_current_target(settings: Settings, rows: Mapping[str, ProviderConfig]) -> Target:
+def build_current_target(
+    settings: Settings, rows: Mapping[str, ProviderConfig], language: str = "fr"
+) -> Target:
     """The configuration the app uses: admin value, else environment, else preset default."""
     target = Target(CURRENT_NAME)
     keys = {
@@ -271,7 +314,7 @@ def build_current_target(settings: Settings, rows: Mapping[str, ProviderConfig])
         ProviderKind.TTS: settings.tts_api_key,
     }
     for kind in KINDS:
-        resolved = resolve_provider(kind, rows.get(kind.value), settings, DEFAULT_LANGUAGE)
+        resolved = resolve_provider(kind, rows.get(kind.value), settings, language)
         missing = [
             label
             for label, value in (("base_url", resolved.base_url), ("model", resolved.model))
@@ -289,47 +332,55 @@ def build_current_target(settings: Settings, rows: Mapping[str, ProviderConfig])
     return _finish_target(target)
 
 
-def _sqlite_file_missing(url: str) -> bool:
+def _read_only_url(url: str) -> str | None:
+    """SQLite: a read-only URI (`mode=ro`) of an existing, non-empty file; None when there is
+    nothing to read (missing, empty or in-memory): the bench never creates or grows a database.
+    Other backends: the URL as is."""
     from sqlalchemy.engine import make_url
 
     parsed = make_url(url)
     if parsed.get_backend_name() != "sqlite":
-        return False
-    return (
-        not parsed.database or parsed.database == ":memory:" or not os.path.exists(parsed.database)
-    )
+        return url
+    database = parsed.database
+    if not database or database == ":memory:":
+        return None
+    path = Path(database).resolve()
+    if not path.is_file() or path.stat().st_size == 0:
+        return None
+    return f"sqlite+aiosqlite:///file:{quote(path.as_posix())}?mode=ro&uri=true"
 
 
-async def _load_rows(settings: Settings) -> tuple[dict[str, ProviderConfig], str | None]:
-    """The `provider_config` rows, or no rows and a note when the database is not usable."""
+async def _load_rows(settings: Settings) -> tuple[dict[str, ProviderConfig], str, str | None]:
+    """The `provider_config` rows, the agent language, and a note when the database is not
+    usable (then: no rows, `fr`). Read-only: nothing is written, created or migrated."""
     from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import create_async_engine
 
-    from voicelab.core.db import create_engine, create_session_factory
-
-    url = settings.get_database_url()
-    if _sqlite_file_missing(url):
-        # Never create an empty database file just to read from it.
-        return {}, "no database found: using the environment and the preset defaults"
-    engine = create_engine(url)
+    fallback = "using the environment and the preset defaults"
+    url = _read_only_url(settings.get_database_url())
+    if url is None:
+        return {}, DEFAULT_LANGUAGE, f"no database found: {fallback}"
+    engine = create_async_engine(url)
     try:
-        async with create_session_factory(engine)() as session:
+        async with AsyncSession(engine) as session:
             found = (await session.execute(select(ProviderConfig))).scalars().all()
-        return {row.kind: row for row in found}, None
+            profile = await session.get(AgentProfile, "default")
+            language = normalize_language(profile.language if profile else None)
+        return {row.kind: row for row in found}, language, None
     except Exception:
-        return {}, "database not readable: using the environment and the preset defaults"
+        return {}, DEFAULT_LANGUAGE, f"database not readable: {fallback}"
     finally:
         await engine.dispose()
 
 
 async def load_current_target() -> Target:
+    get_settings.cache_clear()  # read the environment as it is now
     try:
-        settings = Settings()
-    except Exception:
-        raise BenchError(
-            "the application settings are invalid (see .env); fix them first"
-        ) from None
-    rows, note = await _load_rows(settings)
-    target = build_current_target(settings, rows)
+        settings = get_settings()
+    except SettingsError as exc:  # field names and messages only, never values
+        raise BenchError(f"{exc}; fix the environment (.env) first") from None
+    rows, language, note = await _load_rows(settings)
+    target = build_current_target(settings, rows, language)
     if note:
         target.notes.insert(0, note)
     return target
@@ -369,24 +420,26 @@ async def measure(
     timeout_s: float,
     kinds: Sequence[ProviderKind] = KINDS,
     progress: Any = None,
+    results: Results | None = None,
 ) -> Results:
     """One warm-up run (kept apart), then `runs` measured runs per endpoint, sequentially:
     the probes allow one run per kind at a time, and parallel runs would disturb the timings."""
-    results: Results = {}
-    async with httpx.AsyncClient(follow_redirects=False) as client:
+    # `results` is filled as it goes, so an interrupted run keeps what was measured so far.
+    results = {} if results is None else results
+    # trust_env=False: proxy variables must neither receive the key nor change the timings.
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as client:
         for target in targets:
-            per_kind: dict[ProviderKind, KindResult] = {}
+            per_kind: dict[ProviderKind, KindResult] = results.setdefault(target.name, {})
             for kind in kinds:
                 endpoint = target.endpoints.get(kind)
                 if endpoint is None:
                     continue
                 if progress:
                     progress(f"{target.name}: {kind.value} ({runs} run(s) + 1 warm-up)")
-                kr = KindResult(warmup=await run_once(client, endpoint, timeout_s))
+                kr = per_kind.setdefault(kind, KindResult())
+                kr.warmup = await run_once(client, endpoint, timeout_s)
                 for _ in range(runs):
                     kr.samples.append(await run_once(client, endpoint, timeout_s))
-                per_kind[kind] = kr
-            results[target.name] = per_kind
     return results
 
 
@@ -398,7 +451,7 @@ def median(values: Sequence[int]) -> int:
     mid = len(ordered) // 2
     if len(ordered) % 2:
         return ordered[mid]
-    return round((ordered[mid - 1] + ordered[mid]) / 2)
+    return (ordered[mid - 1] + ordered[mid] + 1) // 2  # half up (integers)
 
 
 def p95(values: Sequence[int]) -> int:
@@ -406,15 +459,19 @@ def p95(values: Sequence[int]) -> int:
     return ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)]
 
 
-def format_stat(values: Sequence[int], runs: int, unit: str = " ms") -> str:
-    """`median (p95 x)` from 5 runs, `min / median / max` below, a single value for one sample."""
-    if not values:
+def format_stat(values: Sequence[int], unit: str = " ms") -> str:
+    """By number of successful samples: one value; `min / median / max` below 5; `median (max x)`
+    from 5; `median (p95 x)` from 20 (below that a p95 is the maximum, so it is called one)."""
+    n = len(values)
+    if n == 0:
         return "n/a"
-    if len(values) == 1:
+    if n == 1:
         return f"{values[0]}{unit}"
-    if runs >= P95_MIN_RUNS:
-        return f"{median(values)}{unit} (p95 {p95(values)})"
-    return f"{min(values)} / {median(values)} / {max(values)}{unit}"
+    if n < MINMAX_BELOW:
+        return f"{min(values)} / {median(values)} / {max(values)}{unit}"
+    if n < P95_MIN_SAMPLES:
+        return f"{median(values)}{unit} (max {max(values)})"
+    return f"{median(values)}{unit} (p95 {p95(values)})"
 
 
 def _values(kr: KindResult | None, attr: str) -> list[int]:
@@ -469,6 +526,7 @@ def render_markdown(
     generated_at: datetime,
     kinds: Sequence[ProviderKind] = KINDS,
     versions: str | None = None,
+    interrupted: bool = False,
 ) -> str:
     stamp = generated_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
     lines = [
@@ -481,9 +539,9 @@ def render_markdown(
         f"- Tool: scripts/bench_latency.py; {versions or tool_versions()}",
         f"- Runs per metric: {runs} measured, after 1 warm-up run excluded; timeout "
         f"{timeout_s:g} s per run",
-        "- Cells: "
-        + ("median (p95)" if runs >= P95_MIN_RUNS else "min / median / max")
-        + ", in milliseconds; one value when there is a single sample",
+        "- Cells, in milliseconds, by number of successful samples: one value; "
+        "min / median / max below 5; median (max) from 5; median (p95) from 20",
+        *(["- INTERRUPTED: partial results, fewer runs than requested"] if interrupted else []),
         f"- Brief targets (end of speech to first agent sound): {TARGET_CLOUD_MS / 1000:g} s at "
         f"most in cloud-start, {TARGET_LOCAL_MS / 1000:g} s at most in local",
         "",
@@ -509,7 +567,7 @@ def render_markdown(
     def stat(kind: ProviderKind, attr: str, unit: str = " ms") -> Any:
         def inner(_t: Target, pk: Mapping[ProviderKind, KindResult]) -> str:
             kr = pk.get(kind)
-            return "not measured" if kr is None else format_stat(_values(kr, attr), runs, unit)
+            return "not measured" if kr is None else format_stat(_values(kr, attr), unit)
 
         return inner
 
@@ -580,6 +638,7 @@ def build_json(
     timeout_s: float,
     generated_at: datetime,
     versions: str | None = None,
+    interrupted: bool = False,
 ) -> dict[str, Any]:
     """Raw results; no key, no URL (host and model only)."""
 
@@ -621,6 +680,7 @@ def build_json(
         "runs": runs,
         "timeout_s": timeout_s,
         "indicative": True,
+        "interrupted": interrupted,
         "targets": out_targets,
     }
 
@@ -650,6 +710,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--current", action="store_true", help="also measure the resolved configuration")
     p.add_argument("--runs", type=int, default=DEFAULT_RUNS, help="measured runs (default 5)")
     p.add_argument("--timeout", type=float, default=TOTAL_TIMEOUT_S, help="seconds per run (<= 30)")
+    p.add_argument(
+        "--base-dir",
+        type=Path,
+        metavar="DIR",
+        help="directory that relative --config, --output and --json paths resolve against "
+        "(default: the current directory; `make bench` passes the directory make was run from)",
+    )
     p.add_argument("--output", type=Path, metavar="PATH", help="write the Markdown table")
     p.add_argument("--json", type=Path, metavar="PATH", dest="json_path", help="write raw results")
     p.add_argument("--no-stt", action="store_true", help="skip the STT measurement")
@@ -684,6 +751,16 @@ async def _select_targets(args: argparse.Namespace, env: Mapping[str, str]) -> l
     return targets
 
 
+def _resolve_paths(args: argparse.Namespace) -> None:
+    base = (args.base_dir or Path.cwd()).resolve()
+    if not base.is_dir():
+        raise BenchError("--base-dir is not a directory")
+    for attr in ("config", "output", "json_path"):
+        value = getattr(args, attr)
+        if value is not None:
+            setattr(args, attr, base / value)  # an absolute path stays as it is
+
+
 def _validate(args: argparse.Namespace) -> None:
     if not 1 <= args.runs <= MAX_RUNS:
         raise BenchError(f"--runs must be between 1 and {MAX_RUNS}")
@@ -708,6 +785,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     try:
         args = build_parser().parse_args(argv)
         _validate(args)
+        _resolve_paths(args)
         targets = asyncio.run(_select_targets(args, environ))
     except BenchError as exc:
         _say(f"error: {exc}")
@@ -721,12 +799,31 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         _say("error: nothing to measure: no endpoint is configured (see the notes above)")
         return 2
 
-    results = asyncio.run(
-        measure(targets, runs=args.runs, timeout_s=args.timeout, kinds=kinds, progress=_say)
-    )
+    results: Results = {}
+    interrupted = False
+    try:
+        asyncio.run(
+            measure(
+                targets,
+                runs=args.runs,
+                timeout_s=args.timeout,
+                kinds=kinds,
+                progress=_say,
+                results=results,
+            )
+        )
+    except KeyboardInterrupt:
+        interrupted = True
+        _say("interrupted: writing the partial results")
     now = datetime.now(UTC)
     markdown = render_markdown(
-        targets, results, runs=args.runs, timeout_s=args.timeout, generated_at=now, kinds=kinds
+        targets,
+        results,
+        runs=args.runs,
+        timeout_s=args.timeout,
+        generated_at=now,
+        kinds=kinds,
+        interrupted=interrupted,
     )
     print(markdown, end="")
     try:
@@ -734,12 +831,19 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             _write(args.output, markdown)
         if args.json_path:
             raw = build_json(
-                targets, results, runs=args.runs, timeout_s=args.timeout, generated_at=now
+                targets,
+                results,
+                runs=args.runs,
+                timeout_s=args.timeout,
+                generated_at=now,
+                interrupted=interrupted,
             )
             _write(args.json_path, json.dumps(raw, indent=2, sort_keys=True) + "\n")
     except BenchError as exc:
         _say(f"error: {exc}")
         return 2
+    if interrupted:
+        return 130
     succeeded = any(s.ok for pk in results.values() for kr in pk.values() for s in kr.samples)
     if not succeeded:
         _say("error: every measured run failed (see the Errors row)")

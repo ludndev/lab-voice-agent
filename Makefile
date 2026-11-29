@@ -127,7 +127,7 @@ pull-models: ## Pull the lightweight local LLM into Ollama
 ##@ Tools
 .PHONY: bench slack-spike join-test clean
 bench: ## Benchmark LLM/STT/TTS latency, Markdown table (BENCH_ARGS="--target ...", docs/bench.md)
-	@if [ -f scripts/bench_latency.py ]; then $(UV) python ../scripts/bench_latency.py $(BENCH_ARGS); else echo "skip (scripts/bench_latency.py not present yet)"; fi
+	@if [ -f scripts/bench_latency.py ]; then $(UV) python ../scripts/bench_latency.py --base-dir "$(CURDIR)" $(BENCH_ARGS); else echo "skip (scripts/bench_latency.py not present yet)"; fi
 
 slack-spike: ## Phase 0: run the Slack Calls API spike script (after T-010)
 	@if [ -f scripts/slack_spike.py ]; then $(UV) python ../scripts/slack_spike.py; else echo "skip (scripts/slack_spike.py not present yet)"; fi

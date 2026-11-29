@@ -6,7 +6,7 @@ Le script ne refait aucune requête à la main : il appelle les sondes bornées 
 
 ## Utilisation
 
-Depuis la racine du dépôt (le script tourne dans `backend/`, donc les chemins relatifs de `--config`, `--output` et `--json` partent de `backend/` : écrire `../docs/...`).
+Depuis la racine du dépôt. Avec `make bench`, les chemins relatifs de `--config`, `--output` et `--json` partent du répertoire d'où `make` est lancé (le Makefile passe `--base-dir "$(CURDIR)"`), pas de `backend/`. Sans make, ils partent du répertoire courant, ou de `--base-dir DIR` s'il est donné ; un chemin absolu reste tel quel.
 
 ```bash
 # Configuration courante de l'application (valeurs de l'admin, sinon environnement, sinon défauts du preset)
@@ -17,10 +17,10 @@ export BENCH_CLOUD_API_KEY=...        # voir « Fournir les clés »
 make bench BENCH_ARGS='--runs 5 \
   --target "cloud:llm=https://openrouter.ai/api/v1|MODELE,stt=https://openrouter.ai/api/v1|MODELE,tts=https://openrouter.ai/api/v1|MODELE|VOIX" \
   --target "local:llm=http://localhost:11434/v1|qwen2.5:1.5b,stt=http://localhost:8000/v1|MODELE,tts=http://localhost:8000/v1|MODELE|ff_siwis" \
-  --output ../docs/bench-results.md --json ../docs/bench-results.json'
+  --output docs/bench-results.md --json docs/bench-results.json'
 
 # Sans make
-uv --directory backend run python ../scripts/bench_latency.py --help
+uv --directory backend run python ../scripts/bench_latency.py --help   # chemins relatifs : --base-dir "$PWD"
 ```
 
 Options :
@@ -32,11 +32,12 @@ Options :
 | `--current` | Ajoute la configuration résolue de l'application. C'est la cible par défaut quand ni `--target` ni `--config` n'est donné. |
 | `--runs N` | Mesures par endpoint (1 à 100, défaut 5), après un tour de chauffe exclu. |
 | `--timeout S` | Plafond par tour, en secondes, au plus 30 (plafond propre des sondes). |
+| `--base-dir DIR` | Répertoire de référence des chemins relatifs de `--config`, `--output`, `--json` (défaut : répertoire courant ; `make bench` passe le répertoire d'invocation). |
 | `--output CHEMIN` | Écrit le tableau Markdown (il est aussi affiché sur la sortie standard). |
 | `--json CHEMIN` | Écrit les résultats bruts (sans clé, hôtes seulement). |
 | `--no-stt`, `--no-tts` | Ne mesure pas ce type. |
 
-Code de sortie : `0` si au moins une mesure a réussi, `1` si toutes ont échoué (le tableau est quand même produit), `2` pour une erreur d'usage ou de configuration (message sur la sortie d'erreur, sans trace).
+Code de sortie : `0` si au moins une mesure a réussi, `1` si toutes ont échoué (le tableau est quand même produit), `2` pour une erreur d'usage ou de configuration (message sur la sortie d'erreur, sans trace), `130` après un Ctrl+C : les résultats déjà mesurés sont rendus (tableau marqué INTERRUPTED, `"interrupted": true` dans le JSON), sans trace.
 
 Fichier de profils (`--config`), JSON :
 
@@ -53,7 +54,7 @@ En TOML : tables `[profiles.local.llm]`, `[profiles.local.tts]` avec les mêmes 
 
 ### Configuration courante
 
-Sans option, le script lit la base (lignes `provider_config`, seulement si le fichier SQLite existe déjà : il n'en crée jamais), puis l'environnement, puis les défauts du preset, avec `core/providers/resolve.py`, donc exactement ce que verrait l'agent. Si la base est absente ou illisible, il le dit et continue avec l'environnement. Un type non configuré (par exemple `LLM_MODEL` vide, ou pas de STT cloud choisi) est signalé en clair (« stt not configured (missing base_url, model) ») et sauté ; s'il ne reste rien à mesurer, le script s'arrête avec le code 2.
+Sans option, le script lit la base (lignes `provider_config` et langue du profil de l'agent, qui choisit la voix TTS par défaut du preset ; SQLite ouvert en lecture seule, `mode=ro`, et seulement si le fichier existe et n'est pas vide : il n'en crée ni n'en modifie jamais), puis l'environnement, puis les défauts du preset, avec `core/providers/resolve.py`, donc exactement ce que verrait l'agent. Si la base est absente ou illisible, il le dit et continue avec l'environnement et la langue `fr`. Si les réglages de l'application sont invalides (par exemple en `APP_ENV=prod`), il liste les problèmes (noms de champs et messages, jamais les valeurs) et s'arrête avec le code 2. Un type non configuré (par exemple `LLM_MODEL` vide, ou pas de STT cloud choisi) est signalé en clair (« stt not configured (missing base_url, model) ») et sauté ; s'il ne reste rien à mesurer, le script s'arrête avec le code 2.
 
 ## Fournir les clés
 
@@ -62,7 +63,7 @@ Les clés viennent **uniquement** de variables d'environnement, jamais d'un argu
 - cible nommée `cloud` : `BENCH_CLOUD_LLM_API_KEY`, `BENCH_CLOUD_STT_API_KEY`, `BENCH_CLOUD_TTS_API_KEY`, ou `BENCH_CLOUD_API_KEY` pour une clé commune (la variable par type l'emporte). Le nom est en majuscules, `-` devient `_` ;
 - configuration courante : `LLM_API_KEY`, `STT_API_KEY`, `TTS_API_KEY` (aussi lues dans `.env`).
 
-Un endpoint local (boucle locale, réseau privé, nom de service sans point, `.local`...) n'exige pas de clé. Pour un endpoint distant sans clé, le script avertit et envoie la requête sans en-tête `Authorization` (elle sera comptée en échec, typiquement `HTTP 401 Unauthorized`). Aucune clé n'est affichée, écrite dans le Markdown ou le JSON, ni conservée : les sorties ne contiennent que le nom d'hôte (et le port), le modèle et la voix. Une URL contenant des identifiants est refusée sans être répétée.
+Un endpoint local (boucle locale, réseau privé, nom de service sans point, `.local`...) n'exige pas de clé. Pour un endpoint distant sans clé, le script avertit et envoie la requête sans en-tête `Authorization` (elle sera comptée en échec, typiquement `HTTP 401 Unauthorized`). Aucune clé n'est affichée, écrite dans le Markdown ou le JSON, ni conservée : les sorties ne contiennent que le nom d'hôte (et le port), le modèle et la voix. Une URL contenant des identifiants est refusée sans être répétée. Comme pour l'agent, une clé n'est jamais envoyée en `http://` vers un hôte non local (erreur, code 2) ; il faut https, une adresse privée ou un nom local. Le client HTTP ignore les variables `HTTP_PROXY`, `HTTPS_PROXY` et `ALL_PROXY` (`trust_env=False`, comme la route de test de l'admin) : la clé n'est jamais envoyée à un proxy et les temps ne mesurent pas son chemin. Dans un fichier `--config`, tout nom de champ qui ressemble à un secret (`key`, `token`, `secret`, `password`, `authorization`, `credential`, à n'importe quel niveau, quelle que soit la casse) est refusé, et `base_url`, `model`, `voice` doivent être du texte.
 
 ## Lire le tableau
 
@@ -75,7 +76,7 @@ Colonnes : une par cible. Lignes :
 - **... success** : tours réussis sur tours mesurés (le tour de chauffe n'est pas compté). **Errors** : erreurs assainies, comptées par type (`llm: 2x HTTP 401 Unauthorized`, `timeout`, `connection failed`).
 - **Estimate** : somme des médianes STT + premier token LLM + premier octet TTS, comparée à la **cible du brief** (1,5 s si au moins un endpoint n'est pas local, 3 s si tous le sont). C'est une **estimation**, pas une mesure d'appel.
 
-Format des cellules, en millisecondes : à partir de 5 tours, `médiane (p95 x)` (rang le plus proche) ; en dessous, `min / médiane / max` ; une seule valeur pour un seul échantillon. L'en-tête rappelle la date (UTC), les versions des outils, N, le délai et le caractère indicatif des chiffres. À mesures identiques, la sortie est identique (hors date).
+Format des cellules, en millisecondes, selon le nombre d'échantillons réussis de la ligne : un seul → la valeur ; moins de 5 → `min / médiane / max` ; de 5 à 19 → `médiane (max x)` ; à partir de 20 → `médiane (p95 x)` (rang le plus proche). Sous 20 échantillons, un p95 n'est que le maximum, on l'appelle donc ainsi. Médiane d'un nombre pair d'échantillons : moyenne des deux valeurs centrales arrondie au demi supérieur. L'en-tête rappelle la date (UTC), les versions des outils, N, le délai et le caractère indicatif des chiffres. À mesures identiques, la sortie est identique (hors date).
 
 ## Limites
 

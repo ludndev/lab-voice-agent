@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import socket
 import sys
 import threading
@@ -156,7 +157,7 @@ def table(md: str) -> dict[str, list[str]]:
 
 
 def median_ms(cell: str) -> int:
-    """`min / median / max ms`, `median ms (p95 x)` or `value ms`."""
+    """`min / median / max ms`, `median ms (max x)` or `value ms`."""
     text = cell.split(" ms")[0]
     return int(text.split(" / ")[1]) if " / " in text else int(text)
 
@@ -217,13 +218,13 @@ def test_single_run_shows_one_value(
     assert " / " not in cell and "p95" not in cell and cell.endswith(" ms")
 
 
-def test_five_runs_show_median_and_p95(
+def test_five_runs_show_median_and_max(
     servers: tuple[FakeProvider, FakeProvider], capsys: pytest.CaptureFixture[str]
 ) -> None:
     fast, _ = servers
     assert run(["--target", spec("five", fast, tts=False), "--runs", "5"]) == 0
     stdout = capsys.readouterr().out
-    assert "(p95 " in table(stdout)["LLM first token"][0]
+    assert "(max " in table(stdout)["LLM first token"][0]
     assert "TTS first byte" in stdout  # the row exists, the target has no tts endpoint
     assert table(stdout)["TTS first byte"] == ["not measured"]
 
@@ -445,12 +446,14 @@ def test_current_target_from_environment(
 
 def test_stats_and_formatting_are_deterministic() -> None:
     assert bench.median([3, 1, 2]) == 2
-    assert bench.median([1, 2, 3, 4]) == 2  # 2.5 rounds half to even
+    assert bench.median([1, 2, 3, 4]) == 3  # 2.5 rounds half up
     assert bench.p95(list(range(1, 21))) == 19
-    assert bench.format_stat([], 5) == "n/a"
-    assert bench.format_stat([7], 5) == "7 ms"
-    assert bench.format_stat([5, 1, 3], 3) == "1 / 3 / 5 ms"
-    assert bench.format_stat([1, 2, 3, 4, 5], 5) == "3 ms (p95 5)"
+    assert bench.format_stat([]) == "n/a"
+    assert bench.format_stat([7]) == "7 ms"
+    assert bench.format_stat([5, 1, 3]) == "1 / 3 / 5 ms"
+    assert bench.format_stat([1, 2, 3, 4, 5]) == "3 ms (max 5)"
+    assert bench.format_stat(list(range(1, 21))) == "11 ms (p95 19)"
+    assert bench.format_stat(list(range(1, 20))) == "10 ms (max 19)"
 
 
 def test_render_is_stable_and_escapes_cells() -> None:
@@ -499,3 +502,231 @@ async def test_current_target_admin_values_win_over_environment(
     stt = target.endpoints[bench.ProviderKind.STT].resolved
     assert (llm.base_url, llm.model) == ("http://admin.test/v1", "am")
     assert (stt.base_url, stt.model) == ("http://env.test/v1", "stt-env")
+
+
+# --- review fixes ----------------------------------------------------------------------------
+
+
+def test_proxy_environment_is_ignored(
+    servers: tuple[FakeProvider, FakeProvider], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target, proxy = servers
+    target.require_key = KEY
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, proxy.url.removesuffix("/v1"))
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    code = run(["--target", spec("t", target), "--runs", "1"], {"BENCH_T_API_KEY": KEY})
+    assert code == 0
+    assert sum(proxy.hits.values()) == 0 and proxy.auth == []
+    assert set(target.auth) == {f"Bearer {KEY}"}
+
+
+def test_key_over_plain_http_to_public_host_is_refused() -> None:
+    with pytest.raises(bench.BenchError) as exc:
+        bench.parse_target_spec("c:llm=http://api.example.test/v1|m", {"BENCH_C_API_KEY": KEY})
+    assert KEY not in str(exc.value) and "plain http" in str(exc.value)
+    # no key: only the warning; local http with a key and https with a key: allowed
+    assert bench.parse_target_spec("c:llm=http://api.example.test/v1|m", {})
+    assert bench.parse_target_spec("c:llm=http://127.0.0.1:1/v1|m", {"BENCH_C_API_KEY": KEY})
+    assert bench.parse_target_spec("c:llm=http://ollama:11434/v1|m", {"BENCH_C_API_KEY": KEY})
+    assert bench.parse_target_spec("c:llm=https://api.example.test/v1|m", {"BENCH_C_API_KEY": KEY})
+
+
+def test_key_over_plain_http_exits_2_without_echo(capsys: pytest.CaptureFixture[str]) -> None:
+    code = run(["--target", "c:llm=http://api.example.test/v1|m"], {"BENCH_C_LLM_API_KEY": KEY})
+    assert code == 2
+    assert KEY not in capsys.readouterr().err
+
+
+def _profiles(tmp_path: Path, body: Any) -> Path:
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps(body))
+    return cfg
+
+
+GOOD = {"base_url": "http://localhost:1/v1", "model": "m"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"profiles": {"a": {"llm": {**GOOD, "model": {"token": KEY}}}}},
+        {"profiles": {"a": {"llm": {**GOOD, "apiKey": KEY}}}},
+        {"profiles": {"a": {"llm": {**GOOD, "Authorization": KEY}}}},
+        {"api_key": KEY, "profiles": {"a": {"llm": GOOD}}},
+        {"profiles": {"a": {"secret": KEY, "llm": GOOD}}},
+        {"profiles": {"a": {"llm": GOOD}}, "extra": {"credentials": {"x": KEY}}},
+        {"profiles": {"a": {"llm": {**GOOD, "model": [{"password": KEY}]}}}},
+    ],
+)
+def test_config_secret_like_fields_refused_at_any_level(
+    tmp_path: Path, body: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(["--config", str(_profiles(tmp_path, body))]) == 2
+    err = capsys.readouterr().err
+    assert "looks like a secret" in err and KEY not in err
+
+
+@pytest.mark.parametrize(
+    "llm",
+    [
+        {"base_url": 5, "model": "m"},
+        {"base_url": "http://localhost:1/v1", "model": 5},
+        {"base_url": "http://localhost:1/v1", "model": {"nested": KEY}},
+        {"base_url": "http://localhost:1/v1", "model": ["x"]},
+        {"base_url": "http://localhost:1/v1", "model": "m", "extra": "x"},
+    ],
+)
+def test_config_wrong_types_refused_without_echo(
+    tmp_path: Path, llm: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(["--config", str(_profiles(tmp_path, {"profiles": {"a": {"llm": llm}}}))]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and KEY not in err
+
+
+def test_config_profile_named_like_a_key_is_allowed(tmp_path: Path) -> None:
+    cfg = _profiles(tmp_path, {"profiles": {"token-test": {"llm": GOOD}}})
+    assert "token-test" in bench.parse_config_file(cfg, {})
+
+
+async def _make_db(path: Path, language: str | None) -> None:
+    from voicelab.core.db import create_engine, create_session_factory
+    from voicelab.core.models import AgentProfile, Base, ProviderConfig
+
+    engine = create_engine(f"sqlite+aiosqlite:///{path}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with create_session_factory(engine)() as session:
+        session.add(ProviderConfig(kind="tts", preset="local", model="kokoro"))
+        if language:
+            session.add(
+                AgentProfile(
+                    id="default", name="n", language=language, system_prompt="s", greeting="g"
+                )
+            )
+        await session.commit()
+    await engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("language", "voice"), [("en", "af_heart"), ("fr", "ff_siwis"), (None, "ff_siwis")]
+)
+async def test_current_uses_the_agent_profile_language(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, language: str | None, voice: str
+) -> None:
+    db = tmp_path / "app.db"
+    await _make_db(db, language)
+    for name in _ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+    target = await bench.load_current_target()
+    assert target.endpoints[bench.ProviderKind.TTS].resolved.voice == voice
+
+
+async def test_database_is_opened_read_only_and_never_created(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for name in _ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    # missing and zero-byte files stay as they are
+    missing, empty = tmp_path / "missing.db", tmp_path / "empty.db"
+    empty.write_bytes(b"")
+    for db in (missing, empty):
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db}")
+        target = await bench.load_current_target()
+        assert "no database found" in target.notes[0]
+    assert not missing.exists() and empty.stat().st_size == 0
+    assert sorted(os.listdir(tmp_path)) == ["empty.db"]
+    # an existing database is read, not modified
+    real = tmp_path / "real.db"
+    await _make_db(real, "en")
+    before = real.read_bytes()
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{real}")
+    target = await bench.load_current_target()
+    assert target.endpoints[bench.ProviderKind.TTS].resolved.voice == "af_heart"
+    assert real.read_bytes() == before
+    # a write through the bench's own URL is refused by SQLite
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    ro_url = bench._read_only_url(f"sqlite+aiosqlite:///{real}")
+    assert ro_url is not None and "mode=ro" in ro_url
+    engine = create_async_engine(ro_url)
+    with pytest.raises(Exception, match="readonly"):
+        async with engine.begin() as conn:
+            await conn.execute(text("DELETE FROM provider_config"))
+    await engine.dispose()
+
+
+async def test_invalid_settings_list_problems_without_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("APP_ENV", "prod")
+    monkeypatch.setenv("ADMIN_API_KEY", KEY[:6])
+    with pytest.raises(bench.BenchError) as exc:
+        await bench.load_current_target()
+    message = str(exc.value)
+    assert message.startswith("invalid settings: ") and KEY[:6] not in message
+
+
+def test_keyboard_interrupt_writes_partial_results(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    calls = {"n": 0}
+
+    async def fake_run_once(client: Any, endpoint: Any, timeout_s: float) -> Any:
+        calls["n"] += 1
+        if calls["n"] > 3:  # warm-up + 2 runs, then Ctrl+C
+            raise KeyboardInterrupt
+        return bench.Sample(True, 300, 100)
+
+    monkeypatch.setattr(bench, "run_once", fake_run_once)
+    js = tmp_path / "t.json"
+    code = run(["--target", "t:llm=http://127.0.0.1:9/v1|m", "--runs", "5", "--json", str(js)])
+    assert code == 130
+    captured = capsys.readouterr()
+    assert "INTERRUPTED" in captured.out and "Traceback" not in captured.err
+    assert table(captured.out)["LLM success"] == ["2/2"]
+    assert json.loads(js.read_text())["interrupted"] is True
+
+
+def test_base_dir_resolves_relative_paths(
+    servers: tuple[FakeProvider, FakeProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    fast, _ = servers
+    base, elsewhere = tmp_path / "root", tmp_path / "elsewhere"
+    base.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)  # like `uv --directory backend`
+    cfg = {"profiles": {"a": {"llm": {"base_url": fast.url, "model": "m"}}}}
+    (base / "c.json").write_text(json.dumps(cfg))
+    argv = ["--base-dir", str(base), "--config", "c.json", "--runs", "1", "--no-stt"]
+    assert run([*argv, "--output", "out/t.md", "--json", "t.json"]) == 0
+    assert (base / "out" / "t.md").is_file() and (base / "t.json").is_file()
+    assert list(elsewhere.iterdir()) == []
+    absolute = tmp_path / "abs.md"
+    assert run([*argv, "--output", str(absolute)]) == 0 and absolute.is_file()
+    assert run(["--base-dir", str(base / "nope")]) == 2
+
+
+async def test_bytes_parser_agrees_with_the_probe_detail() -> None:
+    import httpx
+
+    from voicelab.core.providers.probe import probe_provider
+    from voicelab.core.providers.resolve import ResolvedProvider
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "audio/pcm"}, content=b"\x00" * 321)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        resolved = ResolvedProvider("http://p.test/v1", "m", "v")
+        result = await probe_provider(bench.ProviderKind.TTS, resolved, None, client=client)
+    sample = bench._to_sample(result)
+    assert sample.ok and sample.audio_bytes == 321
