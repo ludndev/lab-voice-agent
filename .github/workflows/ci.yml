@@ -127,6 +127,18 @@ jobs:
           cp -n .env.example .env
           docker compose -f deploy/docker-compose.yml --env-file .env config --quiet
           docker compose -f deploy/docker-compose.yml --env-file .env build
+      - name: Start livekit and check health
+        run: |
+          if [ ! -f deploy/docker-compose.yml ]; then echo "deploy/docker-compose.yml not present yet, skipping"; exit 0; fi
+          docker compose -f deploy/docker-compose.yml --env-file .env up -d --wait livekit
+          curl -fsS http://127.0.0.1:7880/
+      - name: Show livekit logs on failure
+        if: failure()
+        run: docker compose -f deploy/docker-compose.yml --env-file .env logs livekit || true
+      - name: Stop services
+        if: always()
+        run: |
+          if [ -f deploy/docker-compose.yml ]; then docker compose -f deploy/docker-compose.yml --env-file .env down -v; fi
 
   # The single required status check for branch protection.
   ci-ok:

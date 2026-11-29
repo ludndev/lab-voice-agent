@@ -79,7 +79,12 @@ build-admin: ## Build the static admin export (admin/out) (after T-035)
 	@if [ -f admin/package.json ]; then cd admin && pnpm build; else echo "skip (admin/ not present yet)"; fi
 
 ##@ Docker
-.PHONY: build up down logs ps up-local down-local pull-models
+.PHONY: livekit-dev build up down logs ps up-local down-local pull-models
+livekit-dev: ## Start only the dev LiveKit server (docker compose)
+	@if [ -f deploy/docker-compose.yml ]; then \
+		if [ -f .env ]; then $(COMPOSE) up -d livekit; else echo ".env missing: run make env"; exit 1; fi; \
+	else echo "skip: deploy/docker-compose.yml not present yet"; fi
+
 build: ## Build Docker images (after T-037)
 	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) build; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
 
