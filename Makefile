@@ -46,7 +46,7 @@ migrate: ## Apply Alembic migrations (alembic upgrade head, DATABASE_URL from .e
 	$(UV) alembic upgrade head
 
 ##@ Quality
-.PHONY: test lint lint-backend format typecheck check pre-commit
+.PHONY: test lint lint-backend format typecheck check secrets pre-commit
 test: ## Run backend tests
 	$(UV) pytest -q
 
@@ -62,7 +62,10 @@ format: ## Auto-format backend code
 typecheck: ## Type-check backend (pyright)
 	$(UV) pyright
 
-check: lint typecheck test openapi-check ## Everything CI runs (lint, types, tests, openapi)
+check: lint typecheck test openapi-check secrets ## Everything CI runs (lint, types, tests, openapi, secrets)
+
+secrets: ## Scan the full git history for secrets (what CI runs; the default hook only scans staged files)
+	$(UV) pre-commit run gitleaks-full --hook-stage manual --all-files --config ../.pre-commit-config.yaml
 
 pre-commit: ## Run all pre-commit hooks on all files
 	$(UV) pre-commit run --all-files --config ../.pre-commit-config.yaml

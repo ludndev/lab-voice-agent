@@ -4,3 +4,7 @@
 # Fabricated placeholder used by the log-redaction test in the first commit of PR #13 (later
 # reworded). It never was a valid Slack token.
 817a427f72f32c8dedceb52f5b3540dd2f19a93d:backend/tests/test_api_app.py:slack-app-token:373
+
+# Fabricated placeholder in the log-redaction test as squash-merged in PR #13 (the file now
+# builds these values at runtime). It never was a valid Slack token.
+b3e1cbf5b5cb9da29971ccbbacddcb67705c5045:backend/tests/test_api_app.py:slack-app-token:495
