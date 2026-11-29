@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-023
 - **Branch:** `feat/t-035-admin-scaffold`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 admin/ with App Router, strict TS, Tailwind, output export, trailingSlash, config.json, openapi-typescript + openapi-fetch, eslint (+ pre-commit hook), admin CI job; owns `make gen-api`, `make build-admin` and a `make regen` target (openapi + client). FastAPI mounts out/ with StaticFiles last (after all API routes) so /join and /admin are served by the API origin.

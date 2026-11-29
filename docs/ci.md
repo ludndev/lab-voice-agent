@@ -7,7 +7,7 @@ Le workflow `.github/workflows/ci.yml` s'exécute sur chaque pull request et sur
 | `changes` | Détecte les dossiers modifiés (`dorny/paths-filter`). |
 | `hygiene` | `pre-commit` sur tous les fichiers : hygiène, ruff, gitleaks, pyright. |
 | `backend` | `make lint-backend typecheck test openapi-check` (`openapi-check` exécute `scripts/export_openapi.py --check` et échoue si `openapi.json` est périmé, voir [api-docs.md](api-docs.md)). |
-| `admin` | `pnpm lint`, `typecheck`, `gen:api` sans diff, `build` (ignoré tant que `admin/` n'existe pas). |
+| `admin` | `pnpm lint`, `typecheck`, `gen:api` sans diff, `test` (vitest), `build` (ignoré si `admin/package.json` est absent). |
 | `docker` | `docker compose config` puis `build` (ignoré tant que `deploy/docker-compose.yml` n'existe pas). |
 | `ci-ok` | Job agrégateur, toujours exécuté : échoue si un job a échoué ou été annulé. |
 

@@ -16,3 +16,6 @@ Works from out/ without Node; key not consumed on load.
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes
+- Rooms allow one human identity (`max_participants=1`; agents are not counted). When LiveKit refuses a join because the room is full, the page shows a clear French message (for example "Cet appel est déjà en cours dans un autre onglet ou appareil") instead of a generic error.

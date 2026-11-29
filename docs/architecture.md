@@ -68,11 +68,11 @@ Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`
 
 ## Enregistrement des routes
 
-Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (liste `ROUTERS`, créée par T-021 en même temps que `main.py` ; voir [api-foundation.md](api-foundation.md)), que `main.py` parcourt. Les tickets ajoutent une ligne à ce registre et ne modifient pas `main.py`, ce qui évite les conflits entre PR parallèles. Le montage `StaticFiles` de l'admin reste toujours le dernier.
+Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (liste `ROUTERS`, créée par T-021 en même temps que `main.py` ; voir [api-foundation.md](api-foundation.md)), que `main.py` parcourt. Les tickets ajoutent une ligne à ce registre et ne modifient pas `main.py`, ce qui évite les conflits entre PR parallèles. Le montage `StaticFiles` de l'admin (`voicelab/api/static.py`, [admin-scaffold.md](admin-scaffold.md)) reste toujours le dernier.
 
 ## Fichiers générés
 
-`openapi.json`, `admin/src/api/schema.d.ts` et `backend/uv.lock` ne se fusionnent jamais à la main : après un rebase on les régénère (`make regen` ; le client TypeScript s'y ajoutera avec T-035).
+`openapi.json`, `admin/src/api/schema.d.ts` et `backend/uv.lock` ne se fusionnent jamais à la main : après un rebase on les régénère (`make regen` : `openapi.json` puis le client TypeScript `pnpm gen:api`).
 
 ## Processus et canaux
 

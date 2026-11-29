@@ -5,6 +5,8 @@ repos:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
+        # pnpm 12 writes admin/pnpm-lock.yaml as several YAML documents.
+        args: [--allow-multiple-documents]
       - id: check-json
       - id: check-added-large-files
       - id: detect-private-key
@@ -31,4 +33,12 @@ repos:
         entry: bash -c 'cd backend && uv run pyright'
         language: system
         types: [python]
+        pass_filenames: false
+      - id: admin-lint
+        name: eslint (admin)
+        # Only when admin files change; skipped (with a notice) until `pnpm install` has been run.
+        entry: bash -c 'if [ -d admin/node_modules ]; then pnpm --dir admin lint; else echo "admin/node_modules missing, run make install to lint the admin"; fi'
+        language: system
+        files: ^admin/
+        exclude: ^admin/(pnpm-lock\.yaml|public/)
         pass_filenames: false

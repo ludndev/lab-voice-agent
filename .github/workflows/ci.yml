@@ -110,6 +110,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm lint
           pnpm typecheck
+          pnpm test
           pnpm gen:api
           git diff --exit-code -- src/api/schema.d.ts
           pnpm build

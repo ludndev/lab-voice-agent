@@ -280,6 +280,15 @@ class LiveKitRoomManager:
         except LiveKitError:
             return None
 
+    async def call_rooms(self) -> list[str] | None:
+        """Every room named `call-*` (an empty `names` filter lists all rooms; LiveKit has no
+        pagination there), or None when LiveKit cannot be reached."""
+        try:
+            names = await self._client.list_room_names([])
+        except LiveKitError:
+            return None
+        return sorted(n for n in names if n.startswith("call-"))
+
     async def aclose(self) -> None:
         await self._client.aclose()
 

@@ -12,7 +12,11 @@ import uuid
 
 import pytest
 
-from voicelab.core.services.livekit import LiveKitNotFound, RealLiveKitClient
+from voicelab.core.services.livekit import (
+    ROOM_MAX_PARTICIPANTS,
+    LiveKitNotFound,
+    RealLiveKitClient,
+)
 
 URL = os.environ.get("LIVEKIT_TEST_URL")
 KEY = os.environ.get("LIVEKIT_TEST_API_KEY", "")
@@ -27,7 +31,10 @@ async def test_room_lifecycle_against_a_real_server() -> None:
     name = f"call-test-{uuid.uuid4().hex[:12]}"
     try:
         await client.create_room(
-            name=name, empty_timeout=30, departure_timeout=10, max_participants=2
+            name=name,
+            empty_timeout=30,
+            departure_timeout=10,
+            max_participants=ROOM_MAX_PARTICIPANTS,
         )
         assert await client.list_room_names([name]) == {name}
         await client.create_dispatch(room=name, agent_name="voice-agent", metadata='{"t":1}')

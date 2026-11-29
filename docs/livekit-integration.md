@@ -13,7 +13,7 @@ Les tests utilisent un faux client (le `Protocol`) et, pour le vrai client, un p
 
 ## `LiveKitRoomManager` (implémente `RoomManager` de T-030)
 
-- `create_room(room_name)` : `empty_timeout=120` s (filet de sécurité si personne ne rejoint ; le minuteur de 60 s supprime la room avant), `departure_timeout=10` s (la room se ferme 10 s après le départ du dernier participant, build brief section 6), `max_participants=1` : LiveKit ne compte **pas** les participants de type agent (vérifié sur le serveur v1.13.11), donc 1 admet l'agent plus UNE identité humaine ; une reconnexion avec la même identité passe, une troisième identité est refusée (avec 2, une troisième identité entrait). Échec : `RoomFailed` avec le code seulement.
+- `create_room(room_name)` : `empty_timeout=120` s (ne s'applique qu'à une room VIDE ; or l'agent est dispatché dès la création et rejoint tout de suite, donc ce n'est PAS un filet de sécurité pour une room dont l'appel est terminé : voir la réconciliation du balayage et la note de T-033), `departure_timeout=10` s (la room se ferme 10 s après le départ du dernier participant, build brief section 6), `max_participants=1` : LiveKit ne compte **pas** les participants de type agent (vérifié sur le serveur v1.13.11), donc 1 admet l'agent plus UNE identité humaine ; une reconnexion avec la même identité passe, une troisième identité est refusée (avec 2, une troisième identité entrait). Échec : `RoomFailed` avec le code seulement.
 - `delete_room(room_name)` : idempotent, une room absente (404) n'est pas une erreur. Les autres échecs lèvent `RoomFailed`.
 - `dispatch_agent(room_name, call_id)` : dispatch **explicite** de l'agent `voice-agent` (`AGENT_NAME`) avec des métadonnées JSON, voir ci-dessous. Pas de dispatch automatique : le worker doit s'enregistrer avec `agent_name="voice-agent"` (T-033).
 - `existing_rooms(names)` : noms qui existent encore (`list_rooms`), ou `None` si LiveKit est injoignable (utilisé par le balayage).
@@ -73,7 +73,7 @@ Le JWT est signé avec `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`. Le secret n'es
 - `cancel_timer(call_id)` : à appeler quand l'appel devient `active` (T-031, webhook `participant_joined`) ; `finish_call` l'annule aussi pour tout état terminal.
 - À l'expiration : `finish_call(..., MISSED)`. Course avec un join à 59,9 s : les deux acteurs font un compare-and-set `ringing -> ...` ; la base désigne un seul gagnant, le perdant ne fait rien (50 itérations dans les tests). Un join qui perd contre le minuteur reçoit `InvalidTransition` (T-031 le traduit en 410).
 - Un minuteur qui a fini son attente sort du registre avant sa transition : `cancel_timer` ne l'interrompt plus (il renvoie `False`), la transition se règle par le compare-and-set.
-- `shutdown()` : annule les minuteurs en attente, laisse finir les transitions déjà commencées, laisse 2 s aux effets de bord en arrière-plan puis les annule, refuse les nouveaux minuteurs. Appelé à l'arrêt de l'API. Une room dont la suppression a été annulée est fermée par LiveKit (`empty_timeout`) ; l'appel est déjà terminal en base.
+- `shutdown()` : annule les minuteurs en attente, laisse finir les transitions déjà commencées, laisse 2 s aux effets de bord en arrière-plan puis les annule, refuse les nouveaux minuteurs. Appelé à l'arrêt de l'API. L'appel est déjà terminal en base. Une room dont la suppression a été annulée, ignorée après `shutdown()` ou en échec (`room.delete_failed`) reste ouverte tant que l'agent y est (`empty_timeout` ne concerne que les rooms vides) : c'est la réconciliation du prochain balayage qui la supprime, et l'agent doit quitter la room (T-033).
 
 ## Balayage au démarrage
 
@@ -86,6 +86,10 @@ Le JWT est signé avec `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`. Le secret n'es
 | `active` depuis plus de `max_duration_s` + 60 s (valeur **actuelle** du profil, relue au balayage, pas celle en vigueur au début de l'appel) | `failed`, événement `call.failed` (`stage: sweep`, `reason: max_duration_exceeded`) |
 | `active` dont la room n'existe plus (`list_rooms`) et active depuis au moins 30 s | `failed` (`reason: room_gone`) |
 | LiveKit injoignable | le contrôle des rooms est ignoré (aucune hypothèse), le reste du balayage a lieu |
+
+**Réconciliation des rooms orphelines** (au mieux, après les transitions) : liste des rooms `call-*` (la liste est lue AVANT la base : `start_call` valide la ligne `Call` avant de créer la room, donc une room listée a toujours sa ligne), suppression en arrière-plan de celles dont l'appel est terminal ou inconnu. Jamais touchées : rooms d'appels `ringing` ou `active`, rooms dont le nom ne commence pas par `call-`. LiveKit injoignable ou plus de 5 s : rien n'est fait. Au plus `limit` rooms par passage (l'API de liste n'a pas de pagination). Le préfixe `call-` suppose que ce projet LiveKit ne sert pas d'autres applications.
+
+**Une seule passe par démarrage.** Le balayage ne tourne qu'au démarrage de l'API : ce qui dépasse le lot de 200 lignes, le délai de 30 s ou le délai de grâce `room_gone` est revu au redémarrage suivant. Un balayage périodique (toutes les quelques minutes) est un point de backlog.
 
 Idempotent (un second passage ne trouve plus rien) et sûr avec deux workers : chaque appel passe par le compare-and-set, un seul balayeur gagne et déclenche les effets de bord. Au plus `limit` appels de chaque sorte par passage, les plus anciens d'abord.
 
@@ -104,7 +108,7 @@ Le lifespan de `create_app` construit `LiveKitRoomManager` (client réel, créé
 
 ## `room.auto_create: false`
 
-`deploy/livekit.yaml` désactive la création automatique de rooms : toutes les rooms sont créées explicitement par l'API (`create_room`). Clé vérifiée dans `config-sample.yaml` de LiveKit v1.13.11 (`room.auto_create`). Conséquence : le test manuel du spike (`scripts/dev_token.py`) ne peut plus rejoindre une room inexistante ; créer la room d'abord (`lk room create spike-room`).
+`deploy/livekit.yaml` désactive la création automatique de rooms : toutes les rooms sont créées explicitement par l'API (`create_room`). Clé vérifiée dans `config-sample.yaml` de LiveKit v1.13.11 (`room.auto_create`). Conséquence : le test manuel du spike (`scripts/dev_token.py`) échouerait en 404 sur une room inexistante ; ajouter `--create-room` (crée la room par l'API, avec les mêmes options, de façon idempotente) : `uv --directory backend run python ../scripts/dev_token.py spike-room alice --create-room` (adresse du serveur : `--api-url` ou `LIVEKIT_API_URL`, `ws://localhost:7880` par défaut ; le `LIVEKIT_URL` de `.env` est l'adresse interne de Docker). Vérifié sur un vrai serveur v1.13.11 : rejoindre une room inexistante donne 404, et un dispatch vers une room inexistante échoue.
 
 ## Test contre un vrai serveur
 

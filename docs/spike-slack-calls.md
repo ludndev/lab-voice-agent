@@ -59,8 +59,10 @@ Page statique `scripts/join_test/index.html` (la vraie page est T-038) : elle ch
 ```
 make join-test        # sert la page sur http://localhost:8080/ (et /join/) ; localhost est un contexte sécurisé
 set -a; . ./.env; set +a
-uv --directory backend run python ../scripts/dev_token.py spike-room alice
+uv --directory backend run python ../scripts/dev_token.py spike-room alice --create-room
 ```
+
+`--create-room` crée la salle par l'API LiveKit (idempotent) : le serveur tourne avec `room.auto_create: false` (T-039), donc sans cela rejoindre une salle inexistante échoue en 404. L'adresse du serveur est `--api-url` ou `LIVEKIT_API_URL` (`ws://localhost:7880` par défaut).
 
 `dev_token.py` crée un jeton de 10 minutes (`--ttl` en secondes) limité à la salle donnée, à partir de `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET`, sans jamais afficher le secret. Si `LIVEKIT_PUBLIC_URL` est défini, il affiche aussi l'adresse de la page à ouvrir (`PAGE_BASE_URL`, par défaut `http://localhost:8080`) avec `url` et `token` dans le fragment (`/#url=...&token=...`) : le fragment n'est pas envoyé au serveur web (pas de jeton dans son journal) ; la page le lit puis l'efface de la barre d'adresse. Le jeton reste visible dans le champ de la page et dans ce que tu copies.
 

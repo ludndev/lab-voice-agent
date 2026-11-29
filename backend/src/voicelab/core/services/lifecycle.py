@@ -54,11 +54,16 @@ MAX_DURATION_GRACE_S = 60.0
 # (room listing right after a join must not race the room creation).
 ROOM_GONE_GRACE_S = 30.0
 DEFAULT_MAX_DURATION_S = 600
+ROOM_PREFIX = "call-"
 
 
 class RoomChecker(Protocol):
     async def existing_rooms(self, room_names: Sequence[str]) -> set[str] | None:
         """The names that still exist, or None when LiveKit is unreachable."""
+        ...
+
+    async def call_rooms(self) -> list[str] | None:
+        """Names of every room starting with `call-`, or None when LiveKit is unreachable."""
         ...
 
 
@@ -131,8 +136,10 @@ class CallLifecycle:
 
     def spawn_side_effects(self, call_id: str) -> None:
         """Run `run_side_effects` as a tracked background task, `SIDE_EFFECT_CONCURRENCY` at a
-        time. After `shutdown()` nothing is spawned: a room left behind is closed by LiveKit
-        itself (`empty_timeout`) and the call is already terminal in the database."""
+        time. After `shutdown()` nothing is spawned. A room left behind (cancelled, skipped or
+        failed delete) is NOT closed by LiveKit while the agent is in it (`empty_timeout` only
+        applies to EMPTY rooms): the next startup sweep reconciles it, and the agent leaves a
+        room whose human never came (T-033)."""
         if self._closed:
             return
         task = asyncio.create_task(self._bounded_side_effects(call_id), name=f"end-{call_id}")
@@ -142,6 +149,23 @@ class CallLifecycle:
     async def _bounded_side_effects(self, call_id: str) -> None:
         async with self._side_effect_slots:
             await self.run_side_effects(call_id)
+
+    def spawn_room_delete(self, room_name: str) -> None:
+        """Best-effort background delete of a room (orphan reconciliation)."""
+        if self._closed:
+            return
+        task = asyncio.create_task(self._bounded_room_delete(room_name), name=f"orphan-{room_name}")
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _bounded_room_delete(self, room_name: str) -> None:
+        async with self._side_effect_slots:
+            try:
+                async with asyncio.timeout(SIDE_EFFECT_TIMEOUT_S):
+                    await self._rooms.delete_room(room_name)
+                log.info("orphan_room_deleted", room=room_name)
+            except Exception as exc:
+                log.warning("orphan_room_delete_failed", error=type(exc).__name__)
 
     async def drain(self) -> None:
         """Wait for the background side effects started so far (tests, orderly shutdown)."""
@@ -243,6 +267,7 @@ class CallLifecycle:
                 CallStatus.MISSED,
                 event_type="call.missed",
                 payload={"reason": "not_joined_in_time"},
+                background=True,
             )
         )
         self._inflight.add(work)
@@ -280,6 +305,7 @@ class SweepResult:
     missed: int = 0
     failed_overdue: int = 0
     failed_room_gone: int = 0
+    orphan_rooms_deleted: int = 0
     rescheduled: int = 0
     skipped_livekit_down: bool = False
 
@@ -385,8 +411,14 @@ async def sweep_stale_calls(
                 ):
                     result.failed_room_gone += 1
 
+    if rooms is not None:
+        result.orphan_rooms_deleted = await _delete_orphan_rooms(
+            session_factory, lifecycle, rooms, limit
+        )
+
     log.info(
         "sweep_done",
+        orphan_rooms=result.orphan_rooms_deleted,
         missed=result.missed,
         failed_overdue=result.failed_overdue,
         failed_room_gone=result.failed_room_gone,
@@ -394,3 +426,47 @@ async def sweep_stale_calls(
         livekit_down=result.skipped_livekit_down,
     )
     return result
+
+
+async def _delete_orphan_rooms(
+    session_factory: async_sessionmaker[AsyncSession],
+    lifecycle: CallLifecycle,
+    rooms: RoomChecker,
+    limit: int,
+) -> int:
+    """Delete `call-*` rooms whose call is terminal or unknown. A call that is ringing or active
+    keeps its room; rooms with any other name are never touched. Best-effort: LiveKit down or
+    slow means nothing is done. At most `limit` rooms per run.
+
+    The rooms are listed BEFORE the database is read: `start_call` commits the call row before it
+    creates the room, so a room that exists at listing time always has its row visible after.
+    """
+    try:
+        async with asyncio.timeout(ROOM_CHECK_TIMEOUT_S):
+            names = await rooms.call_rooms()
+    except TimeoutError:
+        names = None
+    if not names:
+        return 0
+    prefix_len = len(ROOM_PREFIX)
+    by_call = {n[prefix_len:]: n for n in sorted(names)[:limit] if n.startswith(ROOM_PREFIX)}
+    if not by_call:
+        return 0
+    async with session_factory() as session:
+        rows = (
+            await session.execute(
+                select(Call.id, Call.status, Call.room_name).where(Call.id.in_(list(by_call)))
+            )
+        ).all()
+    live = {
+        r.id
+        for r in rows
+        if CallStatus(r.status) not in TERMINAL_STATUSES and r.room_name == by_call.get(r.id)
+    }
+    count = 0
+    for call_id, room_name in by_call.items():
+        if call_id in live:
+            continue
+        lifecycle.spawn_room_delete(room_name)
+        count += 1
+    return count

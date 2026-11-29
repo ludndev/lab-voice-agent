@@ -66,7 +66,7 @@ class FakeLiveKit:
 
     async def list_room_names(self, names: Sequence[str]) -> set[str]:
         self._maybe_fail("list_rooms")
-        return {n for n in names if n in self.rooms}
+        return {n for n in names if n in self.rooms} if names else set(self.rooms)
 
     async def create_dispatch(self, *, room: str, agent_name: str, metadata: str) -> str:
         self._maybe_fail("create_dispatch")

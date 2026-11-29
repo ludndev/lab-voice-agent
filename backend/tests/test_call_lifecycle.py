@@ -151,6 +151,7 @@ async def settle(env: Env) -> None:
         await asyncio.sleep(0)
     while env.lifecycle.pending_timers() or env.lifecycle._inflight:  # noqa: ASYNC110
         await asyncio.sleep(0.005)
+    await env.lifecycle.drain()
 
 
 # ------------------------------------------------------------------ side effects
@@ -774,3 +775,93 @@ async def test_reject_ignores_wrong_user_with_lifecycle(env: Env) -> None:
     assert started.channel_call_id is not None
     await service.mark_rejected(channel_call_id=started.channel_call_id, user_id="OTHER")
     assert await env.status(started.call_id) == "ringing"
+
+
+# ------------------------------------------------------------------ orphan room reconciliation
+
+
+async def add_room(env: Env, name: str) -> None:
+    await env.fake.create_room(name=name, empty_timeout=1, departure_timeout=1, max_participants=1)
+
+
+async def test_sweep_deletes_rooms_of_terminal_and_unknown_calls_only(env: Env) -> None:
+    terminal = await env.new_call(CallStatus.MISSED, created=T0 - timedelta(seconds=300))
+    active = await env.new_call(CallStatus.ACTIVE, started=T0 - timedelta(seconds=100))
+    ringing = await env.new_call(created=T0 - timedelta(seconds=10))
+    await add_room(env, "call-01UNKNOWN0000000000000000")
+    await add_room(env, "lobby")  # foreign room: never touched
+    await add_room(env, "callme")  # prefix is `call-`, not `call`
+    result = await sweep(env, T0)
+    assert result.orphan_rooms_deleted == 2
+    assert set(env.fake.rooms) == {active.room_name, ringing.room_name, "lobby", "callme"}
+    assert terminal.room_name in env.fake.deleted
+    assert env.channel.ended == []  # reconciliation never touches the channel
+
+
+async def test_orphan_reconciliation_tolerates_livekit_down(env: Env) -> None:
+    from voicelab.core.services.livekit import LiveKitError
+
+    await add_room(env, "call-01UNKNOWN0000000000000000")
+    env.fake.fail["list_rooms"] = LiveKitError("list_rooms", code="ClientConnectorError")
+    result = await sweep(env, T0)
+    assert result.orphan_rooms_deleted == 0
+    assert "call-01UNKNOWN0000000000000000" in env.fake.rooms
+
+
+async def test_orphan_reconciliation_is_bounded_and_timeboxed(env: Env, monkeypatch: Any) -> None:
+    import voicelab.core.services.lifecycle as lc
+
+    for i in range(5):
+        await add_room(env, f"call-01UNKNOWN000000000000000{i}")
+    result = await sweep(env, T0, limit=3)
+    assert result.orphan_rooms_deleted == 3
+    assert len(env.fake.rooms) == 2
+    assert (await sweep(env, T0, limit=3)).orphan_rooms_deleted == 2
+
+    monkeypatch.setattr(lc, "ROOM_CHECK_TIMEOUT_S", 0.05)
+
+    async def hang(names: Any) -> set[str]:
+        await asyncio.sleep(30)
+        return set()
+
+    await add_room(env, "call-01UNKNOWN0000000000000009")
+    env.fake.list_room_names = hang  # type: ignore[method-assign]
+    assert (await sweep(env, T0)).orphan_rooms_deleted == 0
+
+
+async def test_orphan_delete_failure_is_swallowed(env: Env) -> None:
+    from voicelab.core.services.livekit import LiveKitError
+
+    await add_room(env, "call-01UNKNOWN0000000000000000")
+    env.fake.fail["delete_room"] = LiveKitError("delete_room", code="internal", status=500)
+    result = await sweep(env, T0)
+    assert result.orphan_rooms_deleted == 1  # attempted, failure logged only
+    assert "call-01UNKNOWN0000000000000000" in env.fake.rooms
+
+
+async def test_room_of_a_terminal_call_left_by_a_failed_cleanup_is_deleted(env: Env) -> None:
+    call = await env.new_call(CallStatus.MISSED, created=T0 - timedelta(seconds=300), room=False)
+    await add_room(env, f"call-{call.id}")
+    assert (await sweep(env, T0)).orphan_rooms_deleted == 1
+
+
+async def test_shutdown_is_bounded_with_a_timer_firing_over_a_hung_livekit(
+    env: Env, monkeypatch: Any
+) -> None:
+    import voicelab.core.services.lifecycle as lc
+
+    monkeypatch.setattr(lc, "SHUTDOWN_GRACE_S", 0.05)
+
+    async def hang(name: str) -> None:
+        await asyncio.sleep(60)
+
+    env.fake.delete_room = hang  # type: ignore[method-assign]
+    call = await env.new_call()
+    env.lifecycle.schedule_missed_timer(call.id)
+    env.gate.set()
+    await asyncio.sleep(0.05)
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    await env.lifecycle.shutdown()
+    assert loop.time() - start < 2
+    assert await env.status(call.id) == "missed"
