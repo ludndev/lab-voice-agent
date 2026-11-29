@@ -68,6 +68,15 @@ class ProviderKind(enum.StrEnum):
     TTS = "tts"
 
 
+class ProviderPreset(enum.StrEnum):
+    """Provider profiles of the build brief (section 6). Stored as plain text in `preset`."""
+
+    CLOUD_START = "cloud-start"
+    LOCAL = "local"
+    MIXED = "mixed"
+    CUSTOM = "custom"
+
+
 class AgentProfile(Base):
     """Exactly one row (id == 'default')."""
 

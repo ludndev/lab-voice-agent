@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-021
 - **Branch:** `feat/t-022-config-routes`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Routes with stable camelCase operation_ids, summaries, tags, model examples. Provider config includes `preset`. GET /v1/settings (public URL, retention, version, channel status and allowlist) feeds the admin channels and settings pages. Keys only from env: expose key present/absent. Routers registered via the registry file.
