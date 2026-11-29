@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import re
@@ -254,6 +255,11 @@ def test_manifest_is_valid_and_matches_spec() -> None:
     manifest = yaml.safe_load(path.read_text())
     assert manifest["settings"]["socket_mode_enabled"] is True
     assert manifest["settings"]["event_subscriptions"]["bot_events"] == ["call_rejected"]
+    assert manifest["features"]["app_home"] == {
+        "home_tab_enabled": False,
+        "messages_tab_enabled": True,
+        "messages_tab_read_only_enabled": False,
+    }
     assert manifest["features"]["slash_commands"][0]["command"] == "/callme"
     assert manifest["features"]["slash_commands"][0]["description"] == "Appeler l'agent vocal"
     assert set(manifest["oauth_config"]["scopes"]["bot"]) == {
@@ -264,3 +270,109 @@ def test_manifest_is_valid_and_matches_spec() -> None:
         "im:write",
         "users:read",
     }
+
+
+async def test_no_users_omits_users_and_records_variant(report: Any) -> None:
+    cfg = spike.SpikeConfig(public_base_url="https://lab.example.test", send_users=False)
+    client = make_client()
+    await spike.make_callme_handler(cfg, report)(
+        ack=AsyncMock(), command=SLASH_COMMAND, client=client, respond=AsyncMock()
+    )
+    assert "users" not in client.calls_add.await_args_list[-1].kwargs
+    obs = report.observations["q3_mobile_notification"][0]
+    assert obs["users_variant"] == "no_users"
+    assert obs["users"] is None
+
+
+async def test_with_users_variant_recorded(config: Any, report: Any) -> None:
+    await spike.make_callme_handler(config, report)(
+        ack=AsyncMock(), command=SLASH_COMMAND, client=make_client(), respond=AsyncMock()
+    )
+    assert report.observations["q3_mobile_notification"][0]["users_variant"] == "with_users"
+
+
+def test_parse_args_no_users_and_exclusive_modes() -> None:
+    assert spike.parse_args(["--dm", "U1", "--from", "U2", "--no-users"]).no_users is True
+    assert spike.parse_args(["--dm", "U1"]).no_users is False
+    with pytest.raises(SystemExit):
+        spike.parse_args(["--end", "R1", "--dm", "U1"])
+    with pytest.raises(SystemExit):
+        spike.parse_args(["--end", "R1", "--listen"])
+
+
+def test_end_does_not_require_public_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PUBLIC_BASE_URL", raising=False)
+    monkeypatch.delenv("SLACK_APP_TOKEN", raising=False)
+    monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-test")
+    client = make_client()
+    monkeypatch.setattr(spike, "AsyncWebClient", lambda token: client)
+    assert asyncio.run(spike.run(spike.parse_args(["--end", "R7"]))) == 0
+    client.calls_end.assert_awaited_once_with(id="R7", duration=0)
+
+
+class FakeHandler:
+    def __init__(self, fail_connect: bool = False) -> None:
+        self.fail_connect = fail_connect
+        self.closed = False
+
+    async def connect_async(self) -> None:
+        if self.fail_connect:
+            raise RuntimeError("connect failed")
+
+    async def close_async(self) -> None:
+        self.closed = True
+
+
+async def test_listen_ends_created_calls_when_dm_startup_fails(
+    config: Any, report: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = make_client()
+    app = SimpleNamespace(client=client)
+    report.created_call_ids = ["R1"]
+    handler = FakeHandler()
+
+    async def boom(*_a: Any, **_k: Any) -> bool:
+        raise RuntimeError("dm failed")
+
+    monkeypatch.setattr(spike, "start_dm_call", boom)
+    args = spike.parse_args(["--dm", "U1", "--from", "U2", "--listen"])
+    with pytest.raises(RuntimeError):
+        await spike.listen(app, "xapp-x", config, report, args, "U2", lambda _a, _t: handler)
+    client.calls_end.assert_awaited_once_with(id="R1", duration=0)
+    assert handler.closed is True
+
+
+async def test_listen_cleans_up_when_connect_fails(config: Any, report: Any) -> None:
+    client = make_client()
+    app = SimpleNamespace(client=client)
+    report.created_call_ids = ["R1"]
+    handler = FakeHandler(fail_connect=True)
+    args = spike.parse_args(["--listen"])
+    with pytest.raises(RuntimeError):
+        await spike.listen(app, "xapp-x", config, report, args, None, lambda _a, _t: handler)
+    client.calls_end.assert_awaited_once_with(id="R1", duration=0)
+    assert handler.closed is False
+
+
+async def test_listen_installs_signal_handlers_before_connecting(config: Any, report: Any) -> None:
+    import os
+    import signal
+
+    client = make_client()
+    app = SimpleNamespace(client=client)
+    order: list[str] = []
+
+    class Handler(FakeHandler):
+        async def connect_async(self) -> None:
+            order.append("connect")
+            asyncio.get_running_loop().call_soon(os.kill, os.getpid(), signal.SIGTERM)
+
+    args = spike.parse_args(["--listen"])
+    handler = Handler()
+    # SIGTERM sent right after connect is caught by the already-installed handler (clean stop).
+    rc = await asyncio.wait_for(
+        spike.listen(app, "xapp-x", config, report, args, None, lambda _a, _t: handler), 5
+    )
+    assert rc == 0
+    assert order == ["connect"]
+    assert handler.closed is True
