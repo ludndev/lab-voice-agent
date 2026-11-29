@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Test de connexion vocale</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1a1a1a; --muted: #666; --warn: #b00020; --bar: #2e7d32; --line: #ccc; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151515; --fg: #eee; --muted: #aaa; --warn: #ff6b81; --bar: #66bb6a; --line: #444; } }
+  body { background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 32rem; margin-inline: auto; }
+  label { display: block; margin-top: 12px; font-weight: 600; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; padding: 10px 16px; margin: 12px 8px 0 0; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+  button:disabled { opacity: .5; }
+  #warn { display: none; border: 2px solid var(--warn); color: var(--warn); padding: 8px; border-radius: 6px; margin: 12px 0; }
+  #meter { height: 14px; border: 1px solid var(--line); border-radius: 7px; margin-top: 16px; overflow: hidden; }
+  #bar { height: 100%; width: 0; background: var(--bar); }
+  #state { margin-top: 12px; font-weight: 600; }
+  small { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>Test de connexion vocale</h1>
+<p><small>Page jetable du spike (T-011). Aucun suivi, rien n'est stocké.</small></p>
+
+<div id="warn" role="alert">
+  Contexte non sécurisé : le navigateur bloquera le microphone. Ouvrez cette page en HTTPS (tunnel) ou sur http://localhost.
+</div>
+
+<label for="url">URL LiveKit (wss://...)</label>
+<input id="url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+<label for="token">Jeton</label>
+<input id="token" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+<button id="join" type="button">Rejoindre</button>
+<button id="mute" type="button" disabled>Couper le micro</button>
+<button id="leave" type="button" disabled>Raccrocher</button>
+
+<div id="meter" aria-label="Niveau du microphone"><div id="bar"></div></div>
+<div id="state" role="status" aria-live="polite">Déconnecté</div>
+
+<script src="https://cdn.jsdelivr.net/npm/livekit-client@2.23.0/dist/livekit-client.umd.js"
+        integrity="sha384-HkA7rQNo8H04l1p4zoXX1Cy+h9YoYp8LvKt4vfMFhv4KFk07UkrNwIUnyBum8Pw6"
+        crossorigin="anonymous"></script>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const stateEl = $("state");
+  const setState = (t) => { stateEl.textContent = t; };
+
+  if (!window.isSecureContext) $("warn").style.display = "block";
+
+  // Prefill only. Parameters `id` and `k` (spike join_url) are accepted and ignored.
+  const params = new URLSearchParams(location.search);
+  $("url").value = params.get("url") || "";
+  $("token").value = params.get("token") || "";
+  if (location.search) history.replaceState(null, "", location.pathname); // keep the token out of history/referrers
+
+  let room = null;
+  let audioCtx = null;
+  let rafId = 0;
+  let muted = false;
+
+  function startMeter(mediaStreamTrack) {
+    audioCtx = new AudioContext();
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    audioCtx.createMediaStreamSource(new MediaStream([mediaStreamTrack])).connect(analyser);
+    const data = new Uint8Array(analyser.fftSize);
+    const tick = () => {
+      analyser.getByteTimeDomainData(data);
+      let peak = 0;
+      for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+      $("bar").style.width = Math.min(100, (peak / 128) * 200) + "%";
+      rafId = requestAnimationFrame(tick);
+    };
+    tick();
+  }
+
+  function stopMeter() {
+    cancelAnimationFrame(rafId);
+    if (audioCtx) audioCtx.close();
+    audioCtx = null;
+    $("bar").style.width = "0";
+  }
+
+  function resetUi() {
+    stopMeter();
+    room = null;
+    muted = false;
+    $("join").disabled = false;
+    $("mute").disabled = true;
+    $("mute").textContent = "Couper le micro";
+    $("leave").disabled = true;
+  }
+
+  async function join() {
+    const url = $("url").value.trim();
+    const token = $("token").value.trim();
+    if (!url || !token) { setState("Renseignez l'URL et le jeton."); return; }
+    if (!window.LivekitClient) { setState("Bibliothèque LiveKit non chargée (réseau ?)."); return; }
+    const { Room, RoomEvent, Track } = window.LivekitClient;
+    $("join").disabled = true;
+    setState("Connexion en cours…");
+    try {
+      room = new Room();
+      room.on(RoomEvent.Reconnecting, () => setState("Reconnexion…"));
+      room.on(RoomEvent.Reconnected, () => setState("Connecté"));
+      room.on(RoomEvent.Disconnected, () => { setState("Déconnecté"); resetUi(); });
+      room.on(RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind === Track.Kind.Audio) document.body.appendChild(track.attach());
+      });
+      await room.connect(url, token);
+      setState("Connecté, activation du microphone…");
+      await room.localParticipant.setMicrophoneEnabled(true);
+      const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+      if (pub && pub.track) startMeter(pub.track.mediaStreamTrack);
+      $("mute").disabled = false;
+      $("leave").disabled = false;
+      setState("Connecté");
+    } catch (err) {
+      setState("Échec : " + (err && err.message ? err.message : err));
+      if (room) room.disconnect();
+      resetUi();
+    }
+  }
+
+  async function toggleMute() {
+    if (!room) return;
+    muted = !muted;
+    await room.localParticipant.setMicrophoneEnabled(!muted);
+    $("mute").textContent = muted ? "Réactiver le micro" : "Couper le micro";
+    setState(muted ? "Connecté (micro coupé)" : "Connecté");
+  }
+
+  $("join").addEventListener("click", join);
+  $("mute").addEventListener("click", toggleMute);
+  $("leave").addEventListener("click", () => { if (room) room.disconnect(); });
+</script>
+</body>
+</html>
