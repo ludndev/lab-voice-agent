@@ -58,7 +58,7 @@ Option b (écrire via un endpoint interne authentifié de l'API) change le péri
 
 ## Registre des canaux
 
-Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`) dans un registre `dict[str, Channel]` construit au démarrage de l'API (fichier `voicelab/core/channels.py`, **à créer par T-030**) ; le canal `web` de développement et de test y est enregistré uniquement hors production. `Channel.register_call` renvoie `None` quand la plateforme ne peut pas créer l'appel seule (question 4 de la phase 0) : on poste alors un bouton vers `/join` via `post_call_card(channel_call_id=None, fallback_url=...)`.
+Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`) dans un registre `dict[str, Channel]` construit au démarrage de l'API (fichier `voicelab/core/channels.py`, créé par T-030 ; voir [calls-service.md](calls-service.md)) ; le canal `web` de développement et de test y est enregistré uniquement hors production. `Channel.register_call` renvoie `None` quand la plateforme ne peut pas créer l'appel seule (question 4 de la phase 0) : on poste alors un bouton vers `/join` via `post_call_card(channel_call_id=None, fallback_url=...)`.
 
 ## Dates et colonnes JSON
 
