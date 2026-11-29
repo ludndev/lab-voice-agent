@@ -45,6 +45,8 @@ SIDE_EFFECT_TIMEOUT_S = 10.0
 SIDE_EFFECT_CONCURRENCY = 8
 # `shutdown()` lets background side effects finish this long before cancelling them.
 SHUTDOWN_GRACE_S = 2.0
+# `drain()` gives up after this long (tests, orderly shutdown).
+DRAIN_TIMEOUT_S = 30.0
 # Listing rooms during the sweep must not hold the DB phase hostage.
 ROOM_CHECK_TIMEOUT_S = 5.0
 SWEEP_BATCH_SIZE = 200
@@ -232,10 +234,21 @@ class CallLifecycle:
             except Exception as exc:
                 log.warning("orphan_room_delete_failed", error=type(exc).__name__)
 
-    async def drain(self) -> None:
-        """Wait for the background side effects started so far (tests, orderly shutdown)."""
-        while self._background:
-            await asyncio.gather(*list(self._background), return_exceptions=True)
+    async def drain(self, timeout: float = DRAIN_TIMEOUT_S) -> None:  # noqa: ASYNC109
+        """Wait for the background side effects started so far (tests, orderly shutdown).
+
+        Only tasks that are NOT done are awaited: a finished task whose done-callback has not
+        run yet is still in `_background`, and awaiting it never yields to the event loop (a
+        busy loop on Python 3.12). Every pass yields once and the whole wait is bounded."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while pending := [t for t in self._background if not t.done()]:
+            remaining = end - loop.time()
+            if remaining <= 0:
+                log.warning("drain_timeout", pending=len(pending))
+                return
+            await asyncio.wait(pending, timeout=remaining)
+            await asyncio.sleep(0)
 
     async def run_side_effects(self, call_id: str, *, remove_participant: bool = False) -> None:
         """Delete the room and end the channel call of a TERMINAL call. Never raises.

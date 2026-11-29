@@ -39,6 +39,7 @@ HANGUP_ATTEMPTS = 3
 NO_STORE = "no-store"
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 100
+DETAIL_CAP = 2000  # events and transcript turns returned by getCall (each)
 CURSOR_PREFIX = "v1:"
 ULID_LENGTH = 26
 _ULID_ALPHABET = frozenset("0123456789ABCDEFGHJKMNPQRSTVWXYZ")
@@ -192,6 +193,9 @@ class CallDetail(CallOut):
     events: list[CallEventOut]
     transcript: list[TranscriptTurnOut]
     latency: LatencyOut
+    truncated: bool = Field(
+        description=f"True when `events` or `transcript` hold only the first {DETAIL_CAP} items."
+    )
 
 
 # --------------------------------------------------------------------------- helpers
@@ -281,6 +285,7 @@ async def create_call(
     The call becomes `missed` after 60 seconds without a join. The `join_url` is the only
     place the join key appears."""
     response.headers["Cache-Control"] = NO_STORE
+    response.headers["Pragma"] = "no-cache"
     started = await calls.start_call(
         channel=body.channel,
         user_id=body.user_id,
@@ -357,7 +362,8 @@ async def list_calls(
     responses=_NOT_FOUND,
 )
 async def get_call(call_id: str, factory: SessionFactory) -> CallDetail:
-    """Events and transcript turns are ordered by time. `latency` comes from `turn.latency`
+    """At most 2000 events and 2000 transcript turns are returned (`truncated`).
+    Events and transcript turns are ordered by time. `latency` comes from `turn.latency`
     events (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`)."""
     async with factory() as session:
         row = await session.get(Call, call_id)
@@ -369,6 +375,15 @@ async def get_call(call_id: str, factory: SessionFactory) -> CallDetail:
                 select(CallEvent.id, CallEvent.type, CallEvent.payload, CallEvent.at)
                 .where(CallEvent.call_id == call_id)
                 .order_by(CallEvent.at, CallEvent.id)
+                .limit(DETAIL_CAP + 1)
+            )
+        ).all()
+        latency_payloads = (
+            await session.scalars(
+                select(CallEvent.payload)
+                .where(CallEvent.call_id == call_id, CallEvent.type == TURN_LATENCY_EVENT)
+                .order_by(CallEvent.at, CallEvent.id)
+                .limit(DETAIL_CAP)
             )
         ).all()
         turns = (
@@ -376,9 +391,12 @@ async def get_call(call_id: str, factory: SessionFactory) -> CallDetail:
                 select(TranscriptTurn)
                 .where(TranscriptTurn.call_id == call_id)
                 .order_by(TranscriptTurn.at_ms, TranscriptTurn.id)
+                .limit(DETAIL_CAP + 1)
             )
         ).all()
-    summary = summarize_latency(e.payload for e in events if e.type == TURN_LATENCY_EVENT)
+    truncated = len(events) > DETAIL_CAP or len(turns) > DETAIL_CAP
+    events, turns = events[:DETAIL_CAP], turns[:DETAIL_CAP]
+    summary = summarize_latency(latency_payloads)
     return CallDetail(
         **to_call_out(row),
         events=[
@@ -399,6 +417,7 @@ async def get_call(call_id: str, factory: SessionFactory) -> CallDetail:
             avg_tts_first_byte_ms=summary.avg_tts_first_byte_ms,
             turns=[TurnLatencyOut(**vars(t)) for t in summary.turns],
         ),
+        truncated=truncated,
     )
 
 

@@ -12,10 +12,11 @@ from __future__ import annotations
 import structlog
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 from voicelab.api.deps import AppSettings, Clock, SessionFactory
 from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
-from voicelab.api.ratelimit import JoinRateLimits
+from voicelab.api.ratelimit import JoinFailureLimits
 from voicelab.core.errors import JoinKeyError
 from voicelab.core.models import Call
 from voicelab.core.services.calls import consume_join_key
@@ -24,7 +25,7 @@ from voicelab.core.services.livekit import JOIN_TOKEN_TTL, mint_join_token
 router = APIRouter(prefix="/v1", tags=["calls"])
 log = structlog.get_logger("voicelab.api.join")
 
-NO_STORE = {"Cache-Control": "no-store"}
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 GONE_DETAIL = "This join link is no longer valid."
 MAX_BODY_KEY_LENGTH = 2048  # structural bound only; real keys are 43 characters
 
@@ -94,31 +95,36 @@ async def join_call(
     clock: Clock,
 ) -> JoinResponse:
     """Public (no bearer token): the join key in the body is the credential, consumed
-    atomically. The call stays `ringing` until LiveKit reports the participant. Rate limited
-    per client address and per call (in memory, per process). Never cached."""
-    response.headers["Cache-Control"] = "no-store"
-    limits: JoinRateLimits = request.app.state.join_limits
-    client = request.client.host if request.client else "unknown"
-    retry_after = limits.check(client, call_id)
-    if retry_after is not None:
-        raise ApiError(
-            429,
-            ErrorCode.TOO_MANY_REQUESTS,
-            "Too many attempts. Try again later.",
-            headers={**NO_STORE, "Retry-After": str(retry_after)},
-        )
+    atomically. The call stays `ringing` until LiveKit reports the participant. Failed
+    attempts have an in-memory budget per client address and per call (then `429` instead of
+    `410`); a valid key is never refused. Never cached."""
+    response.headers.update(NO_STORE)
     now = clock()
     try:
+        # Validate FIRST: a request with a valid key is never refused by the limiter.
         async with factory() as session, session.begin():
             await consume_join_key(session, call_id, body.key, now=now)
             call = await session.get(Call, call_id)
+            # Minted inside the transaction: if signing ever fails, the key is not burned.
+            minted = mint_join_token(settings, call, now) if call is not None else None
     except JoinKeyError as exc:
         # The precise reason stays in the logs; never the key, only a bounded call id.
         log.info("join_refused", call_id=call_id[:26], reason=exc.code)
+        limits: JoinFailureLimits = request.app.state.join_limits
+        client = request.client.host if request.client else "unknown"
+        async with factory() as session:
+            known = await session.scalar(select(Call.id).where(Call.id == call_id))
+        retry_after = limits.record_failure(client, known)
+        if retry_after is not None:  # a FAILED attempt over budget: 429 instead of 410
+            raise ApiError(
+                429,
+                ErrorCode.TOO_MANY_REQUESTS,
+                "Too many attempts. Try again later.",
+                headers={**NO_STORE, "Retry-After": str(retry_after)},
+            ) from None
         raise _gone() from None
-    if call is None:  # cannot happen (the key row references the call); same answer anyway
+    if call is None or minted is None:  # cannot happen (the key row references the call)
         raise _gone()
-    minted = mint_join_token(settings, call, now)
     log.info("join_token_issued", call_id=call.id)
     return JoinResponse(
         livekit_url=settings.livekit_public_url,

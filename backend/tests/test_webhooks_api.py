@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import uvicorn
 
 from api_harness import (
     ADMIN_KEY,
@@ -24,7 +25,7 @@ from api_harness import (
     webhook_body,
 )
 from livekit_fakes import make_settings
-from voicelab.api.main import create_app
+from voicelab.api.main import create_app, proxy_options
 from voicelab.core.models import CallEvent
 from voicelab.core.services.call_metrics import summarize_latency
 from voicelab.core.services.calls import CallService
@@ -282,6 +283,121 @@ async def test_webhook_url_and_key_are_documented_in_the_schema(
     assert operation["security"] == []
     assert "application/webhook+json" in operation["requestBody"]["content"]
     assert LK_KEY not in json.dumps(schema)
+
+
+# --------------------------------------------------------------------------- reconnects
+
+
+async def test_duplicate_identity_left_does_not_complete_the_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_1"))
+    api.clock.advance(seconds=5)
+    # the user reconnects: the new session joins, the OLD one is told to leave
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_2"))
+    for reason in ("DUPLICATE_IDENTITY", "MIGRATION"):
+        raw = webhook_body("participant_left", room, identity, sid="PA_1", disconnect_reason=reason)
+        assert (await post_webhook(api_client, raw)).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    assert api.fake.rooms  # the room is still there for the new session
+
+
+async def test_duplicate_identity_left_without_a_known_sid_is_still_ignored(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity))
+    raw = webhook_body("participant_left", room, identity, disconnect_reason="DUPLICATE_IDENTITY")
+    await post_webhook(api_client, raw)
+    await api.settle()
+    assert await status(api, call_id) == "active"
+
+
+async def test_left_for_a_stale_sid_is_ignored_and_a_real_left_completes(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_1"))
+    api.clock.advance(seconds=1)
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_2"))
+    # replay of the first join does not add a duplicate record
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_2"))
+    stale = webhook_body("participant_left", room, identity, sid="PA_1")
+    assert (await post_webhook(api_client, stale)).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    real = webhook_body(
+        "participant_left", room, identity, sid="PA_2", disconnect_reason="CLIENT_INITIATED"
+    )
+    assert (await post_webhook(api_client, real)).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    events = await api.events(call_id)
+    assert [e.payload["sid"] for e in events if e.type == "participant.joined"] == ["PA_1", "PA_2"]
+
+
+async def test_joined_after_left_ordering(api: Harness, api_client: httpx.AsyncClient) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    left = webhook_body("participant_left", room, identity, sid="PA_1")
+    await post_webhook(api_client, left)
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_1"))
+    assert await status(api, call_id) == "completed"
+
+
+# --------------------------------------------------------------------------- proxy headers
+
+
+async def _client_seen_by_uvicorn(settings: Any, headers: list[tuple[bytes, bytes]]) -> Any:
+    seen: list[Any] = []
+
+    async def probe(scope: Any, receive: Any, send: Any) -> None:
+        seen.append(scope.get("client"))
+
+    config = uvicorn.Config(probe, **proxy_options(settings))
+    config.load()
+    scope = {
+        "type": "http",
+        "client": ("127.0.0.1", 5000),
+        "headers": headers,
+        "scheme": "http",
+    }
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def send(_m: Any) -> None:
+        return None
+
+    await config.loaded_app(scope, receive, send)  # type: ignore[arg-type]
+    return seen[0]
+
+
+async def test_forwarded_headers_are_not_trusted_by_default(tmp_path: Path) -> None:
+    settings = make_settings(database_url=f"sqlite+aiosqlite:///{tmp_path / 'p.db'}")
+    assert proxy_options(settings) == {"proxy_headers": False}
+    for i in range(3):  # rotating the header cannot change the client address
+        client = await _client_seen_by_uvicorn(
+            settings, [(b"x-forwarded-for", f"10.0.0.{i}".encode())]
+        )
+        assert client == ("127.0.0.1", 5000)
+
+
+async def test_forwarded_headers_are_trusted_only_from_listed_proxies(tmp_path: Path) -> None:
+    kw = {"database_url": f"sqlite+aiosqlite:///{tmp_path / 'p.db'}"}
+    trusting = make_settings(trusted_proxy_ips="127.0.0.1, 10.1.0.0/16", **kw)
+    assert proxy_options(trusting) == {
+        "proxy_headers": True,
+        "forwarded_allow_ips": "127.0.0.1,10.1.0.0/16",
+    }
+    header = [(b"x-forwarded-for", b"203.0.113.9")]
+    client = await _client_seen_by_uvicorn(trusting, header)
+    assert client[0] == "203.0.113.9"
+    elsewhere = make_settings(trusted_proxy_ips="10.1.0.0/16", **kw)
+    assert (await _client_seen_by_uvicorn(elsewhere, header)) == ("127.0.0.1", 5000)
 
 
 # --------------------------------------------------------------------------- metrics (pure)

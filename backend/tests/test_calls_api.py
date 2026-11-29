@@ -26,7 +26,7 @@ from api_harness import (
     webhook_body,
 )
 from voicelab.api.auth import require_admin
-from voicelab.api.ratelimit import JoinRateLimits
+from voicelab.api.ratelimit import FailureBudget, JoinFailureLimits
 from voicelab.core.models import CallEvent, CallStatus, TranscriptTurn
 
 USER = "web-dev-user"
@@ -90,6 +90,7 @@ async def test_create_call_happy_path(api: Harness, api_client: httpx.AsyncClien
     response, data, key = await create(api_client, reason="Point budget")
     assert response.status_code == 201
     assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
     assert data["status"] == "ringing"
     assert data["reason"] == "Point budget"
     assert data["channel_call_id"] == f"web-{data['id']}"
@@ -521,20 +522,65 @@ async def test_twenty_parallel_joins_with_one_key_yield_one_token(
     assert codes == [200] + [410] * 19
 
 
-async def test_join_rate_limit_per_ip_and_per_call(
+async def test_failed_attempts_over_budget_get_429_but_a_valid_key_never_does(
     api: Harness, api_client: httpx.AsyncClient
 ) -> None:
-    api.app.state.join_limits = JoinRateLimits(per_ip=3, per_call=100)
-    codes = [(await join(api_client, "nope", "k")).status_code for _ in range(5)]
-    assert codes == [410, 410, 410, 429, 429]
+    api.app.state.join_limits = JoinFailureLimits(per_ip=3, per_call=100)
+    _, data, key = await create(api_client)
+    codes = [(await join(api_client, "nope", "k")).status_code for _ in range(6)]
+    assert codes == [410, 410, 410, 429, 429, 429]
     limited = await join(api_client, "nope", "k")
     assert_problem(limited, 429, "too_many_requests")
     assert int(limited.headers["retry-after"]) >= 1
     assert limited.headers["cache-control"] == "no-store"
-    api.app.state.join_limits = JoinRateLimits(per_ip=100, per_call=2)
-    codes = [(await join(api_client, "one", "k")).status_code for _ in range(3)]
-    assert codes == [410, 410, 429]
-    assert (await join(api_client, "two", "k")).status_code == 410  # another call is unaffected
+    assert limited.headers["pragma"] == "no-cache"
+    # same address, budget exhausted: the legitimate visitor still gets in
+    ok = await join(api_client, data["id"], key)
+    assert ok.status_code == 200
+    assert ok.headers["pragma"] == "no-cache"
+
+
+async def test_per_call_failure_budget_cannot_block_the_valid_key(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    api.app.state.join_limits = JoinFailureLimits(per_ip=1000, per_call=2)
+    _, data, key = await create(api_client)
+    codes = [(await join(api_client, data["id"], "x" * 43)).status_code for _ in range(4)]
+    assert codes == [410, 410, 429, 429]
+    assert (await join(api_client, data["id"], key)).status_code == 200
+    # another call is unaffected
+    _, other, other_key = await create(api_client)
+    assert (await join(api_client, other["id"], "y" * 43)).status_code == 410
+    assert (await join(api_client, other["id"], other_key)).status_code == 200
+
+
+async def test_unknown_call_ids_do_not_create_per_call_buckets(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    limits = JoinFailureLimits()
+    api.app.state.join_limits = limits
+    for i in range(5):
+        await join(api_client, f"nope{i}", "k")
+    assert len(limits.call) == 0
+    assert len(limits.ip) == 1
+
+
+def test_failure_budget_memory_is_capped_and_expired_buckets_go_first() -> None:
+    now = [0.0]
+    budget = FailureBudget(2, 60.0, clock=lambda: now[0], max_keys=3)
+    for key in ("a", "b", "c"):
+        budget.record(key)
+    assert len(budget) == 3
+    budget.record("d")  # full, nothing expired: the longest untouched bucket goes
+    assert len(budget) == 3
+    now[0] = 100.0  # every bucket is expired: they are dropped before any live one
+    budget.record("e")
+    assert len(budget) == 1
+    for _ in range(3):
+        budget.record("target")
+    for i in range(10):  # a flood of new keys cannot grow the table
+        budget.record(f"junk{i}")
+    assert len(budget) <= 3
 
 
 # --------------------------------------------------------------------------- scenarios
@@ -620,3 +666,31 @@ async def test_join_key_is_valid_until_the_exact_expiry(
     _, data, key = await create(api_client)
     api.clock.now += timedelta(minutes=5) - timedelta(microseconds=1)
     assert (await join(api_client, data["id"], key)).status_code == 200
+
+
+async def test_get_call_caps_events_and_transcript(
+    api: Harness, api_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("voicelab.api.calls.DETAIL_CAP", 3)
+    _, data, _ = await create(api_client)
+    call_id = data["id"]
+    small = (await api_client.get(f"/v1/calls/{call_id}", headers=auth())).json()
+    assert small["truncated"] is False
+    async with api.factory() as s, s.begin():
+        s.add_all(
+            TranscriptTurn(call_id=call_id, role="user", text=f"t{i}", at_ms=i) for i in range(5)
+        )
+        s.add_all(
+            CallEvent(
+                call_id=call_id,
+                type="turn.latency",
+                payload={"turn": i, "stt_ms": 10},
+                at=api.clock(),
+            )
+            for i in range(5)
+        )
+    body = (await api_client.get(f"/v1/calls/{call_id}", headers=auth())).json()
+    assert body["truncated"] is True
+    assert [t["text"] for t in body["transcript"]] == ["t0", "t1", "t2"]
+    assert len(body["events"]) == 3
+    assert body["latency"]["turn_count"] == 3

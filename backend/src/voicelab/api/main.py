@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from voicelab.api.errors import PROBLEM_MEDIA_TYPE, install_error_handlers
 from voicelab.api.middleware import RequestLogMiddleware
-from voicelab.api.ratelimit import JoinRateLimits
+from voicelab.api.ratelimit import JoinFailureLimits
 from voicelab.api.registry import ROUTERS
 from voicelab.api.static import mount_static
 from voicelab.channels.web import register_web_channel
@@ -168,7 +168,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.started_at = time.monotonic()
     app.state.clock = utcnow  # injectable in tests (join key expiry, event times)
-    app.state.join_limits = JoinRateLimits()
+    app.state.join_limits = JoinFailureLimits()
     configure_logging(settings.app_env)
 
     install_error_handlers(app)
@@ -198,6 +198,18 @@ def _int_env(name: str, default: int) -> int:
         raise SystemExit(f"{name} must be an integer port number") from None
 
 
+def proxy_options(settings: Settings) -> dict[str, Any]:
+    """uvicorn forwarded-header options: trust X-Forwarded-* only from `TRUSTED_PROXY_IPS`.
+
+    uvicorn's own default trusts 127.0.0.1 and ::1, so a loopback client could choose the client
+    address the API sees. Empty setting: `proxy_headers=False`, the peer address is used as is.
+    """
+    trusted = settings.trusted_proxy_ips
+    if not trusted:
+        return {"proxy_headers": False}
+    return {"proxy_headers": True, "forwarded_allow_ips": ",".join(trusted)}
+
+
 def run() -> None:
     """Console entry point (`voicelab-api`). `API_RELOAD=1` enables auto-reload (`make dev-api`)."""
     # log_config=None: our JSON logging replaces uvicorn's; access_log=False: the request
@@ -211,4 +223,5 @@ def run() -> None:
         log_config=None,
         access_log=False,
         log_level="info",
+        **proxy_options(get_settings()),
     )

@@ -74,6 +74,9 @@ class Settings(BaseSettings):
     # Use `get_database_url()` to read the real value.
     database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     cors_origins: CommaSeparated = []
+    # Reverse proxies (IPs or CIDRs) whose X-Forwarded-For / X-Forwarded-Proto uvicorn may trust.
+    # Empty (default): forwarded headers are ignored and the client is the socket peer.
+    trusted_proxy_ips: CommaSeparated = []
     transcript_retention_days: int = Field(default=30, ge=0)
     # Directory of the admin static export; empty = <repo>/admin/out (T-035).
     admin_dist_dir: str = ""

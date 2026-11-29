@@ -243,7 +243,13 @@ def sign_webhook(
 
 
 def webhook_body(
-    event: str, room: str, identity: str | None = None, kind: str = "STANDARD", **extra: Any
+    event: str,
+    room: str,
+    identity: str | None = None,
+    kind: str = "STANDARD",
+    sid: str | None = None,
+    disconnect_reason: str | None = None,
+    **extra: Any,
 ) -> bytes:
     payload: dict[str, Any] = {
         "event": event,
@@ -254,6 +260,10 @@ def webhook_body(
     }
     if identity is not None:
         payload["participant"] = {"identity": identity, "kind": kind}
+        if sid is not None:
+            payload["participant"]["sid"] = sid
+        if disconnect_reason is not None:
+            payload["participant"]["disconnectReason"] = disconnect_reason
     return json.dumps(payload).encode()
 
 

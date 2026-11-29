@@ -18,14 +18,14 @@ import structlog
 from fastapi import APIRouter, Request
 from google.protobuf.json_format import Parse
 from livekit.api import TokenVerifier
-from livekit.protocol.models import ParticipantInfo
+from livekit.protocol.models import DisconnectReason, ParticipantInfo
 from livekit.protocol.webhook import WebhookEvent
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
-from voicelab.api.deps import AppSettings, Lifecycle, SessionFactory
+from voicelab.api.deps import AppSettings, Clock, Lifecycle, SessionFactory
 from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
-from voicelab.core.models import TERMINAL_STATUSES, Call, CallStatus
+from voicelab.core.models import TERMINAL_STATUSES, Call, CallEvent, CallStatus
 from voicelab.core.services.livekit import USER_IDENTITY_PREFIX
 
 router = APIRouter(tags=["webhooks"])
@@ -35,6 +35,9 @@ MAX_BODY_BYTES = 64 * 1024
 ROOM_PREFIX = "call-"
 WEBHOOK_CONTENT_TYPE = "application/webhook+json"
 _AGENT_KIND = ParticipantInfo.Kind.AGENT
+# The OLD connection of an identity that reconnected: not a hang-up of the call.
+_SUPERSEDED = frozenset({DisconnectReason.DUPLICATE_IDENTITY, DisconnectReason.MIGRATION})
+JOINED_EVENT = "participant.joined"
 
 
 class WebhookAck(BaseModel):
@@ -113,6 +116,35 @@ async def _load_call(factory: SessionFactory, call_id: str, room: str) -> Any:
         ).first()
 
 
+async def _record_sid(factory: SessionFactory, call_id: str, sid: str, at: Any) -> None:
+    """Remember the participant session (`sid`, not a secret) once per distinct value."""
+    if not sid:
+        return
+    async with factory() as session, session.begin():
+        known = await _joined_sids(session, call_id)
+        if not known or known[0] != sid:
+            session.add(CallEvent(call_id=call_id, type=JOINED_EVENT, payload={"sid": sid}, at=at))
+
+
+async def _joined_sids(session: Any, call_id: str) -> list[str]:
+    """Recorded session ids, newest first."""
+    rows = await session.execute(
+        select(CallEvent.payload)
+        .where(CallEvent.call_id == call_id, CallEvent.type == JOINED_EVENT)
+        .order_by(CallEvent.at.desc(), CallEvent.id.desc())
+    )
+    return [p["sid"] for (p,) in rows if isinstance(p, dict) and isinstance(p.get("sid"), str)]
+
+
+async def _is_stale_left(factory: SessionFactory, call_id: str, sid: str) -> bool:
+    """A `participant_left` for a session that is not the newest one we saw join."""
+    if not sid:
+        return False
+    async with factory() as session:
+        sids = await _joined_sids(session, call_id)
+    return bool(sids) and sids[0] != sid
+
+
 @router.post(
     "/webhooks/livekit",
     operation_id="receiveLivekitWebhook",
@@ -160,7 +192,11 @@ async def _load_call(factory: SessionFactory, call_id: str, room: str) -> Any:
     },
 )
 async def receive_livekit_webhook(
-    request: Request, settings: AppSettings, factory: SessionFactory, lifecycle: Lifecycle
+    request: Request,
+    settings: AppSettings,
+    factory: SessionFactory,
+    lifecycle: Lifecycle,
+    clock: Clock,
 ) -> WebhookAck:
     """Handles `participant_joined` (call becomes `active`), `participant_left` (call
     `completed`) and `room_finished`. Other events, agent participants, unknown rooms and
@@ -196,6 +232,7 @@ async def receive_livekit_webhook(
 
     status = CallStatus(call.status)
     if name == "participant_joined":
+        await _record_sid(factory, call_id, event.participant.sid, clock())
         applied = await lifecycle.mark_active(
             call_id, event_type="call.active", payload={"via": "webhook"}
         )
@@ -203,7 +240,10 @@ async def receive_livekit_webhook(
             lifecycle.spawn_participant_add(call_id)
         log.info("webhook_handled", webhook_event=name, call_id=call_id, applied=applied)
     elif name == "participant_left":
-        if status not in TERMINAL_STATUSES:
+        superseded = event.participant.disconnect_reason in _SUPERSEDED
+        if superseded or await _is_stale_left(factory, call_id, event.participant.sid):
+            log.info("webhook_ignored", webhook_event=name, call_id=call_id, superseded=superseded)
+        elif status not in TERMINAL_STATUSES:
             # A user who left was in the room: a lost or late `participant_joined` must not
             # turn a real call into `missed`.
             if status is CallStatus.RINGING:

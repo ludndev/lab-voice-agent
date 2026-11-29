@@ -105,7 +105,8 @@ export interface paths {
         };
         /**
          * Get a call with its events, transcript and latency
-         * @description Events and transcript turns are ordered by time. `latency` comes from `turn.latency`
+         * @description At most 2000 events and 2000 transcript turns are returned (`truncated`).
+         *     Events and transcript turns are ordered by time. `latency` comes from `turn.latency`
          *     events (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`).
          */
         get: operations["getCall"];
@@ -151,8 +152,9 @@ export interface paths {
         /**
          * Exchange a one-time join key for a LiveKit token
          * @description Public (no bearer token): the join key in the body is the credential, consumed
-         *     atomically. The call stays `ringing` until LiveKit reports the participant. Rate limited
-         *     per client address and per call (in memory, per process). Never cached.
+         *     atomically. The call stays `ringing` until LiveKit reports the participant. Failed
+         *     attempts have an in-memory budget per client address and per call (then `429` instead of
+         *     `410`); a valid key is never refused. Never cached.
          */
         post: operations["joinCall"];
         delete?: never;
@@ -503,6 +505,11 @@ export interface components {
             status: components["schemas"]["CallStatus"];
             /** Transcript */
             transcript: components["schemas"]["TranscriptTurnOut"][];
+            /**
+             * Truncated
+             * @description True when `events` or `transcript` hold only the first 2000 items.
+             */
+            truncated: boolean;
             /** User Id */
             user_id: string;
         };

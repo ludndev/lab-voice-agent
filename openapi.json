@@ -421,6 +421,11 @@
             "title": "Transcript",
             "type": "array"
           },
+          "truncated": {
+            "description": "True when `events` or `transcript` hold only the first 2000 items.",
+            "title": "Truncated",
+            "type": "boolean"
+          },
           "user_id": {
             "title": "User Id",
             "type": "string"
@@ -440,7 +445,8 @@
           "duration_s",
           "events",
           "transcript",
-          "latency"
+          "latency",
+          "truncated"
         ],
         "title": "CallDetail",
         "type": "object"
@@ -2085,7 +2091,7 @@
     },
     "/v1/calls/{call_id}": {
       "get": {
-        "description": "Events and transcript turns are ordered by time. `latency` comes from `turn.latency`\nevents (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`).",
+        "description": "At most 2000 events and 2000 transcript turns are returned (`truncated`).\nEvents and transcript turns are ordered by time. `latency` comes from `turn.latency`\nevents (turn index, `stt_ms`, `llm_first_token_ms`, `tts_first_byte_ms`, `interrupted`).",
         "operationId": "getCall",
         "parameters": [
           {
@@ -2221,7 +2227,7 @@
     },
     "/v1/calls/{call_id}/join": {
       "post": {
-        "description": "Public (no bearer token): the join key in the body is the credential, consumed\natomically. The call stays `ringing` until LiveKit reports the participant. Rate limited\nper client address and per call (in memory, per process). Never cached.",
+        "description": "Public (no bearer token): the join key in the body is the credential, consumed\natomically. The call stays `ringing` until LiveKit reports the participant. Failed\nattempts have an in-memory budget per client address and per call (then `429` instead of\n`410`); a valid key is never refused. Never cached.",
         "operationId": "joinCall",
         "parameters": [
           {
