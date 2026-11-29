@@ -2,7 +2,7 @@
 
 - **Milestone:** M2 · Phase 1 — Foundation
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
-- **Depends on:** T-003
+- **Depends on:** T-000, T-003
 - **Branch:** `feat/t-020-config-db-alembic`
 - **Status:** todo
 

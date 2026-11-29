@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search, and the GET /v1/channels/{channel}/users route; permanent Slack error sets call to failed with an explicit event. Single worker for Socket Mode.
+channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search, fills the Slack connection field of /v1/status, and the GET /v1/channels/{channel}/users route; permanent Slack error sets call to failed with an explicit event. Single worker for Socket Mode.
 
 ## Acceptance
 WebClient mocked; fixtures for payloads; no network in tests.

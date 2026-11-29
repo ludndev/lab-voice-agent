@@ -7,7 +7,7 @@
 - **Status:** todo
 
 ## Scope
-agent/worker.py (name voice-agent, explicit dispatch), end_call + get_current_time tools, French greeting with reason, interruptions, 10s-after-last-human end, max_duration warning. Read current livekit-agents docs; no code from memory. Pin the exact livekit-agents version; prove AgentSession + explicit dispatch with a hello run early. Model downloads (silero, turn detector) via download-files step. Publishes live transcription so /join captions can show it.
+agent/worker.py (name voice-agent, explicit dispatch), end_call + get_current_time tools, greeting with reason in agent_profile.language (fr default, en supported; STT language follows), interruptions, 10s-after-last-human end, max_duration warning. Read current livekit-agents docs; no code from memory. Pin the exact livekit-agents version; prove AgentSession + explicit dispatch with a hello run early. Model downloads (silero, turn detector) via download-files step. Publishes live transcription so /join captions can show it.
 
 ## Acceptance
 Tests without audio (tools, prompt, session end) using LiveKit testing utilities if documented.
