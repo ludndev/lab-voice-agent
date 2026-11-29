@@ -26,6 +26,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    StrictInt,
     StrictStr,
     ValidationError,
     field_validator,
@@ -166,11 +167,26 @@ class _EndpointModel(BaseModel):
     def _check_base_url(cls, value: str | None) -> str | None:
         return normalize_base_url(value)
 
+    @field_validator("model", "voice")
+    @classmethod
+    def _no_control_chars(cls, value: str | None) -> str | None:
+        if value is not None and any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("value must not contain control characters")
+        return value
+
 
 class _MetadataModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    version: Literal[1]
+    version: StrictInt
+
+    @field_validator("version")
+    @classmethod
+    def _check_version(cls, value: int) -> int:
+        if value != METADATA_VERSION:
+            raise ValueError("unsupported metadata version")
+        return value
+
     language: Literal["fr", "en"]
     llm: _EndpointModel
     stt: _EndpointModel
@@ -280,10 +296,16 @@ def _is_local_endpoint(base_url: str) -> bool:
 
 def _api_key(endpoint: ResolvedEndpoint, settings: Settings, env_name: str) -> str:
     key = getattr(settings, f"{endpoint.kind}_api_key").get_secret_value().strip()
-    if key:
-        return key
     assert endpoint.base_url is not None
-    if _is_local_endpoint(endpoint.base_url):
+    local = _is_local_endpoint(endpoint.base_url)
+    if key:
+        if not local and urlparse(endpoint.base_url).scheme != "https":
+            raise ProviderBuildError(
+                f"{endpoint.kind}: {env_name} would be sent over plain http to a non-local "
+                "endpoint; use https"
+            )
+        return key
+    if local:
         return KEYLESS_PLACEHOLDER
     raise ProviderBuildError(f"{endpoint.kind}: {env_name} is not set in the environment")
 
@@ -302,6 +324,8 @@ def build_livekit_providers(
     `llm_read_timeout_s` raises the LLM read timeout (plugin default 5 s) for slow CPU-only local
     models; the STT and TTS plugins do not expose their timeouts.
     """
+    if llm_read_timeout_s is not None and not llm_read_timeout_s > 0:
+        raise ProviderBuildError("llm_read_timeout_s must be greater than 0")
     lang = _check_language(language) if language is not None else resolved.language
     if language is not None and lang != resolved.language:
         resolved = replace(
@@ -336,7 +360,7 @@ def build_livekit_providers(
                 api_key=llm_key,
                 timeout=(
                     httpx2.Timeout(connect=15.0, read=llm_read_timeout_s, write=5.0, pool=5.0)
-                    if llm_read_timeout_s
+                    if llm_read_timeout_s is not None
                     else None
                 ),
             ),

@@ -16,8 +16,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from voicelab.api.auth import v1_router
 from voicelab.api.deps import AppSettings, DbSession
 from voicelab.core.config import Settings
-from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset, utcnow
-from voicelab.core.providers.resolve import effective_preset, normalize_base_url, resolve_provider
+from voicelab.core.models import (
+    AgentProfile,
+    ProviderConfig,
+    ProviderKind,
+    ProviderPreset,
+    utcnow,
+)
+from voicelab.core.providers.resolve import (
+    DEFAULT_LANGUAGE,
+    effective_preset,
+    normalize_base_url,
+    resolve_provider,
+)
 
 router = v1_router(tags=["providers"])
 
@@ -159,10 +170,19 @@ class ProviderList(BaseModel):
     providers: list[ProviderOut]
 
 
+async def agent_language(session: DbSession) -> str:
+    """Language of the agent profile (voice defaults depend on it); `fr` when unavailable."""
+    profile = await session.get(AgentProfile, "default")
+    return profile.language if profile and profile.language else DEFAULT_LANGUAGE
+
+
 def provider_view(
-    kind: ProviderKind, row: ProviderConfig | None, settings: Settings
+    kind: ProviderKind,
+    row: ProviderConfig | None,
+    settings: Settings,
+    language: str = DEFAULT_LANGUAGE,
 ) -> ProviderOut:
-    resolved = resolve_provider(kind, row, settings)
+    resolved = resolve_provider(kind, row, settings, language)
     preset = effective_preset(row)
     return ProviderOut(
         kind=kind,
@@ -212,8 +232,10 @@ _EXAMPLES: dict[str, Any] = {
 async def list_providers(session: DbSession, settings: AppSettings) -> ProviderList:
     """LLM, STT and TTS with their effective values, key presence and last test."""
     out: list[ProviderOut] = []
+    language = await agent_language(session)
     for kind in ProviderKind:
-        out.append(provider_view(kind, await session.get(ProviderConfig, kind.value), settings))
+        row = await session.get(ProviderConfig, kind.value)
+        out.append(provider_view(kind, row, settings, language))
     return ProviderList(providers=out)
 
 
@@ -227,7 +249,8 @@ async def get_provider(
     kind: ProviderKind, session: DbSession, settings: AppSettings
 ) -> ProviderOut:
     """`kind` is `llm`, `stt` or `tts` (anything else is a 422)."""
-    return provider_view(kind, await session.get(ProviderConfig, kind.value), settings)
+    row = await session.get(ProviderConfig, kind.value)
+    return provider_view(kind, row, settings, await agent_language(session))
 
 
 @router.put(
@@ -265,4 +288,4 @@ async def update_provider(
     row.updated_at = utcnow()
     await session.commit()
     await session.refresh(row)
-    return provider_view(kind, row, settings)
+    return provider_view(kind, row, settings, await agent_language(session))

@@ -456,3 +456,86 @@ async def test_llm_read_timeout_is_configurable(factory: Factory) -> None:
     slow = build_livekit_providers(r, make_settings(), llm_read_timeout_s=30)
     assert default.llm._client._client.timeout.read == 5.0
     assert slow.llm._client._client.timeout.read == 30.0
+
+
+# --- round 2: preset URL defaults, language in the view, key hygiene ----------------------
+
+
+def test_shipped_default_has_no_llm_base_url() -> None:
+    assert Settings(_env_file=None).llm_base_url == ""  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    ("preset", "expected"),
+    [("local", "http://ollama:11434/v1"), ("cloud-start", "https://openrouter.ai/api/v1")],
+)
+async def test_preset_supplies_llm_url_with_default_settings(
+    factory: Factory, preset: str, expected: str
+) -> None:
+    await put_row(factory, "llm", preset=preset)
+    env = Settings(_env_file=None, llm_api_key=LLM_KEY)  # type: ignore[call-arg, arg-type]
+    async with factory() as s:
+        r = await resolve_all(s, env)
+        view = provider_view(ProviderKind.LLM, await s.get(ProviderConfig, "llm"), env)
+    assert r.llm.base_url == view.effective.base_url == expected
+
+
+async def test_explicit_llm_base_url_still_wins(factory: Factory) -> None:
+    await put_row(factory, "llm", preset="local")
+    env = Settings(_env_file=None, llm_base_url="https://mine.example.com/v1")  # type: ignore[call-arg, arg-type]
+    async with factory() as s:
+        r = await resolve_all(s, env)
+        view = provider_view(ProviderKind.LLM, await s.get(ProviderConfig, "llm"), env)
+    assert r.llm.base_url == view.effective.base_url == "https://mine.example.com/v1"
+
+
+async def test_view_voice_follows_language(factory: Factory) -> None:
+    await put_row(factory, "tts", preset="local")
+    env = make_settings(tts_voice="")
+    async with factory() as s:
+        row = await s.get(ProviderConfig, "tts")
+        en_view = provider_view(ProviderKind.TTS, row, env, "en")
+        runtime = await resolve_all(s, env, "en")
+        assert en_view.effective.voice == runtime.tts.voice
+        assert provider_view(ProviderKind.TTS, row, env).effective.voice != runtime.tts.voice
+
+
+async def test_plain_http_with_real_key_to_non_local_is_refused(factory: Factory) -> None:
+    for url in ("http://api.example.com/v1", "http://8.8.8.8/v1"):
+        env = make_settings(llm_base_url=url)
+        async with factory() as s:
+            r = await resolve_all(s, env)
+        with pytest.raises(ProviderBuildError, match="plain http") as exc:
+            build_livekit_providers(r, env)
+        assert LLM_KEY not in str(exc.value) and "example.com" not in str(exc.value)
+    # local endpoints may use http, with a key too
+    local = make_settings(llm_base_url="http://ollama:11434/v1")
+    async with factory() as s:
+        build_livekit_providers(await resolve_all(s, local), local)
+
+
+@pytest.mark.parametrize("bad", [0, 0.0, -1.0])
+async def test_invalid_llm_timeout_is_refused(factory: Factory, bad: float) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    with pytest.raises(ProviderBuildError, match="llm_read_timeout_s"):
+        build_livekit_providers(r, make_settings(), llm_read_timeout_s=bad)
+
+
+async def test_metadata_version_strict_and_no_control_chars(factory: Factory) -> None:
+    meta = await metadata(factory)
+    for mutate in (
+        lambda m: m.update(version=True),
+        lambda m: m["llm"].update(model="a\nb"),
+        lambda m: m["tts"].update(voice="a\x00b"),
+    ):
+        bad = json.loads(json.dumps(meta))
+        mutate(bad)
+        with pytest.raises(ProviderBuildError, match="invalid provider metadata"):
+            ResolvedProviderSet.from_dispatch_metadata(bad)
+
+
+def test_whitespace_only_key_is_not_present() -> None:
+    env = Settings(_env_file=None, llm_api_key="   ", stt_api_key=STT_KEY)  # type: ignore[call-arg, arg-type]
+    assert not env.provider_key_present("llm")
+    assert env.provider_key_present("stt")
