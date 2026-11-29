@@ -47,7 +47,24 @@ Choix retenu (option a) :
 - L'agent écrit `transcript_turn` et `call_event` directement dans la base partagée.
 - SQLite en développement : un volume partagé entre `api` et `agent`, avec `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON` (obligatoire : sans cela `ON DELETE CASCADE` ne s'applique pas) et `busy_timeout`. Postgres via `DATABASE_URL` pour un usage durable.
 
+Limites à connaître (WAL sur un volume partagé) :
+
+- Le mode WAL repose sur un fichier de mémoire partagée (`-shm`) et sur le verrouillage de fichiers : il n'est sûr que sur un **volume Docker nommé local, sur un seul hôte**. Il ne l'est pas sur NFS ou un autre système de fichiers réseau, ni sur certains bind mounts (Docker Desktop).
+- SQLite n'autorise qu'un seul écrivain à la fois : des erreurs `SQLITE_BUSY` sont possibles quand `api` et `agent` écrivent en même temps ; `busy_timeout` les atténue.
+- Pour plusieurs hôtes ou un usage durable : Postgres (`DATABASE_URL`).
+- Seul `api` exécute les migrations Alembic au démarrage ; l'agent n'appelle jamais `create_all` et attend que le schéma existe.
+
 Option b (écrire via un endpoint interne authentifié de l'API) change le périmètre et nécessite l'accord de l'utilisateur ; elle n'est retenue que si le partage de la base échoue en pratique.
+
+## Registre des canaux
+
+Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`) dans un registre `dict[str, Channel]` construit au démarrage de l'API (`voicelab/core/channels.py`, ticket T-030) ; le canal `web` de développement et de test y est enregistré uniquement hors production. `Channel.register_call` renvoie `None` quand la plateforme ne peut pas créer l'appel seule (question 4 de la phase 0) : on poste alors un bouton vers `/join` via `post_call_card(channel_call_id=None, fallback_url=...)`.
+
+## Dates et colonnes JSON
+
+- Toutes les dates sont stockées et relues en UTC avec fuseau (`UTCDateTime`) : SQLite perd le fuseau à la lecture, ce qui ferait échouer les comparaisons avec `utcnow()` (expiration des clés de join, balayage `missed`). Une date sans fuseau est refusée à l'écriture.
+- Les colonnes JSON sont suivies pour les modifications en place (`MutableList`, `MutableDict`).
+- `updated_at` est rafraîchi à chaque mise à jour.
 
 ## Enregistrement des routes
 
@@ -62,3 +79,11 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 - Socket Mode Slack : un seul worker et une seule connexion (pas de `--reload` ni de workers multiples côté API pour la production).
 - Les minuteurs en mémoire (60 s avant `missed`) sont perdus au redémarrage : au démarrage, un balayage met à jour les appels `ringing` ou `active` périmés.
 - Aucune clé, aucun token ni texte de transcription dans les logs.
+
+## Sources consultées
+
+- SQLite WAL : https://www.sqlite.org/wal.html
+- SQLite clés étrangères : https://www.sqlite.org/foreignkeys.html
+- SQLAlchemy `TypeDecorator` et types mutables : https://docs.sqlalchemy.org/en/20/core/custom_types.html et https://docs.sqlalchemy.org/en/20/orm/extensions/mutable.html
+- Slack Calls API (`calls.add`, `calls.end`, participants) : https://docs.slack.dev/apis/web-api/ (relue en détail au ticket T-010)
+- LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (relue en détail aux tickets T-039 et T-033)

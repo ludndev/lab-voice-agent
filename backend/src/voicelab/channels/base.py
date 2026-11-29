@@ -5,7 +5,6 @@ Adding a channel = writing a new adapter implementing `Channel` under `voicelab/
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -55,10 +54,6 @@ class CallsPort(Protocol):
     def is_user_allowed(self, *, channel: str, user_id: str) -> bool: ...
 
 
-# respond(text_or_blocks) used by slash commands to answer in_channel when posting is impossible
-Responder = Callable[..., Awaitable[None]]
-
-
 class Channel(Protocol):
     name: str
 
@@ -78,13 +73,14 @@ class Channel(Protocol):
     async def post_call_card(
         self,
         *,
-        channel_call_id: str,
+        channel_call_id: str | None,
         user_id: str,
         conversation_id: str | None,
         fallback_url: str | None = None,
     ) -> None:
         """Post the call card. `conversation_id=None` => open a DM with `user_id` first.
-        If the platform can't render a call card, post a button linking to `fallback_url`."""
+        `channel_call_id=None` (no platform call exists) => post a button linking to
+        `fallback_url` instead of a call card."""
         ...
 
     async def add_participant(self, *, channel_call_id: str, user_id: str) -> None: ...
