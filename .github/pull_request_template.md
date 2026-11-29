@@ -11,6 +11,9 @@
 - [ ] `make check` is green locally
 - [ ] New or changed behaviour is covered by tests
 - [ ] `openapi.json` and `uv.lock` regenerated (not hand-merged) if touched
+- [ ] No secret, token, key or transcript text in code, logs or fixtures
+- [ ] No drift from the build brief (or the change of scope was agreed with the owner)
+- [ ] User-facing docs and UI are in French; code and commits are in English
 - [ ] Official docs consulted and URLs noted in `docs/` (if an external API is involved)
 
 ## Risks

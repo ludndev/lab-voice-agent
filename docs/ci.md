@@ -20,6 +20,7 @@ Dans GitHub : Settings, Branches, Add branch protection rule pour `main`.
 - Require a pull request before merging, avec **0 approbation requise** (l'auteur, les relecteurs et le merge passent par la même identité GitHub).
 - Require status checks to pass : ajouter **uniquement** `ci-ok`.
 - Require linear history, Do not allow force pushes.
+- Dans Settings, General, Pull Requests : désactiver « Allow merge commits » et « Allow rebase merging », ne garder que « Allow squash merging » (la règle squash uniquement n'est pas appliquée autrement).
 - Cocher aussi « Do not allow bypassing the above settings » : sans cela un administrateur peut merger sans `ci-ok` vert.
 - `ci-ok` n'apparaît dans la liste des checks qu'après avoir tourné au moins une fois (après le premier merge de ce workflow).
 

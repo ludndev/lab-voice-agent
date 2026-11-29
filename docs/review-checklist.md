@@ -16,7 +16,8 @@ Gravité : **high** et **medium** bloquent le merge ; **low** devient un ticket 
 4. **Tests** : chaque comportement nouveau ou corrigé est testé, y compris les cas d'erreur ; pas de test qui passe sans rien vérifier ; pas de dépendance au réseau réel.
 5. **Écart de spécification** : comparer au cahier des charges et au ticket (périmètre, critères d'acceptation) ; signaler tout ajout ou omission.
 6. **`openapi.json`** à jour (`make openapi-check`) ; `schema.d.ts` et `uv.lock` régénérés, jamais fusionnés à la main.
-7. **Français** : interface et documentation destinées aux utilisateurs en français ; code, identifiants et commits en anglais.
-8. **Dépendances** : versions épinglées, ajout justifié, pas de dépendance inutile.
-9. **Taille** : PR centrée sur un ticket, relisible ; ce qui dépasse le périmètre est séparé.
-10. **CI** : `ci-ok` vert.
+7. **Principes du cahier des charges (§12)** : rester minimal (pas d'abstraction spéculative) ; tout changement de pile ou de périmètre est validé avec l'utilisateur avant d'être fait ; les clés de join sont à usage unique et expirent en 5 minutes ; les tokens LiveKit sont de courte durée ; les transcriptions sont des données personnelles (rétention configurable, suppression possible) ; les signatures Slack et LiveKit sont toujours vérifiées.
+8. **Français** : interface et documentation destinées aux utilisateurs en français ; code, identifiants et commits en anglais.
+9. **Dépendances** : versions épinglées (`uv.lock`, `pnpm-lock.yaml`), ajout justifié, pas de dépendance inutile.
+10. **Taille** : PR centrée sur un ticket, relisible ; ce qui dépasse le périmètre est séparé.
+11. **CI** : `ci-ok` vert.

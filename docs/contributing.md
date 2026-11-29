@@ -32,7 +32,7 @@ make check     # lint, typecheck, tests, openapi-check : ce que fait la CI
 ## Boucle de relecture des PR (obligatoire avant chaque merge)
 
 1. Ouvrir la PR avec le modèle `.github/pull_request_template.md`. La CI doit tourner.
-2. Lancer un *relecteur adversarial* : un agent Opus neuf, qui reçoit le diff, le ticket et la section pertinente du cahier des charges (pour détecter les écarts de spécification), jamais le raisonnement de l'auteur. Il cherche à casser la modification : exactitude, sécurité, conformité à la documentation des API, trous de tests. Sa grille est dans [`docs/review-checklist.md`](review-checklist.md).
+2. Lancer un *relecteur adversarial* : un agent neuf, sans contexte, qui reçoit le diff, le ticket et la section pertinente du cahier des charges (pour détecter les écarts de spécification), jamais le raisonnement de l'auteur. Il cherche à casser la modification : exactitude, sécurité, conformité à la documentation des API, trous de tests. Sa grille est dans [`docs/review-checklist.md`](review-checklist.md).
 3. Le verdict est posté en commentaire de la PR (traçable) : `APPROVE` ou `CHANGES_REQUESTED`. Seuls les constats **high** et **medium** bloquent ; les constats **low** deviennent des tickets de suivi dans `.project/backlog/F-xxx-slug.md`. L'auteur peut contester un constat avec des preuves ; après 2 tours de désaccord sur le même constat, l'utilisateur tranche.
 4. Sur `CHANGES_REQUESTED` : corriger, pousser, lancer un **nouveau** relecteur. Après un rebase qui change du code (pas seulement `uv.lock`, `openapi.json` ou `schema.d.ts` régénérés), relire à nouveau. Après 5 tours sans APPROVE, s'arrêter et en rendre compte à l'utilisateur.
 5. Merger en **squash** uniquement quand le dernier verdict est APPROVE et que la CI est verte. Supprimer ensuite la branche.
@@ -41,12 +41,12 @@ make check     # lint, typecheck, tests, openapi-check : ce que fait la CI
 
 - Squash uniquement, historique linéaire, pas de force-push.
 - Le check `ci-ok` est le seul check requis (voir [`docs/ci.md`](ci.md)).
-- 0 approbation GitHub requise (l'auteur, les relecteurs et le merge partagent une même identité) : la barrière de relecture est le commentaire de verdict APPROVE.
+- 0 approbation GitHub requise (l'auteur, les relecteurs et la personne qui merge partagent une même identité GitHub) : la barrière de relecture est le commentaire de verdict APPROVE.
 - Le verdict est posté en commentaire de la PR avant le merge.
 
 ## Fichiers sensibles aux conflits
 
-`openapi.json`, `admin/src/api/schema.d.ts` et `uv.lock` ne sont jamais fusionnés à la main : après un rebase, les régénérer (`make openapi`, `make gen-api`, `uv lock`). Une PR à la fois dans cette zone.
+`openapi.json`, `admin/src/api/schema.d.ts` et `uv.lock` ne sont jamais fusionnés à la main : après un rebase, les régénérer (`make openapi`, `make gen-api`, `uv lock`). Une PR à la fois dans cette zone. Les routeurs de l'API sont déclarés dans un seul fichier de registre (`voicelab/api/registry.py`) : un ticket y ajoute une ligne et ne modifie pas `main.py`. Une fois le client TypeScript en place (T-035), toute PR qui change une route backend régénère aussi `admin/src/api/schema.d.ts`.
 
 ## Statut des tickets
 
