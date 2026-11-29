@@ -17,11 +17,16 @@ from voicelab.core.providers.factory import (
     MAX_BASE_URL_LEN,
     ProviderBuildError,
     ResolvedProviderSet,
-    _is_local_endpoint,  # pyright: ignore[reportPrivateUsage]
     build_livekit_providers,
     resolve_all,
 )
-from voicelab.core.providers.resolve import PRESET_DEFAULTS, normalize_base_url
+from voicelab.core.providers.resolve import (
+    PRESET_DEFAULTS,
+    has_forbidden_chars,
+    is_local_url,
+    normalize_base_url,
+    normalize_language,
+)
 
 # Fake keys are built at runtime (never token-shaped literals in the source).
 LLM_KEY = "-".join(["fake", "llm", "value", "1" * 12])
@@ -391,10 +396,24 @@ async def test_local_preset_default_reaches_the_agent_and_the_view(factory: Fact
         ("http://[2001:4860:4860::8888]/v1", False),
         ("https://api.example.com/v1", False),
         ("http://0.0.0.0/v1", False),
+        ("http://ollama.local/v1", True),
+        ("http://ollama.internal:11434/v1", True),
+        ("http://box.lan/v1", True),
+        ("http://nas.home.arpa/v1", True),
+        ("http://pc.localdomain/v1", True),
+        ("http://localhost./v1", True),
+        ("http://100.64.0.1/v1", True),
+        ("http://100.127.255.254/v1", True),
+        ("http://100.128.0.1/v1", False),
+        ("http://[2002:c0a8:0101::1]/v1", False),
+        ("http://[::ffff:8.8.8.8]/v1", False),
+        ("http://[::ffff:10.0.0.1]/v1", True),
+        ("https://local.example.com/v1", False),
+        ("http://evil-local.com/v1", False),
     ],
 )
 def test_local_endpoint_detection(url: str, local: bool) -> None:
-    assert _is_local_endpoint(url) is local
+    assert is_local_url(url) is local
 
 
 async def test_public_ip_needs_a_key(factory: Factory) -> None:
@@ -539,3 +558,139 @@ def test_whitespace_only_key_is_not_present() -> None:
     env = Settings(_env_file=None, llm_api_key="   ", stt_api_key=STT_KEY)  # type: ignore[call-arg, arg-type]
     assert not env.provider_key_present("llm")
     assert env.provider_key_present("stt")
+
+
+# --- round 3 ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", ["ollama.local", "box.lan", "localhost.", "100.64.3.4"])
+async def test_local_suffix_hosts_work_without_key_and_with_key_over_http(
+    factory: Factory, host: str
+) -> None:
+    for key in ("", LLM_KEY):
+        env = make_settings(llm_base_url=f"http://{host}:11434/v1", llm_api_key=key)
+        async with factory() as s:
+            r = await resolve_all(s, env)
+        built = build_livekit_providers(r, env)
+        assert built.llm._client.api_key == (key or KEYLESS_PLACEHOLDER)
+
+
+async def test_error_messages_name_the_escape_routes_without_values(factory: Factory) -> None:
+    env = make_settings(llm_base_url="http://api.example.com/v1")
+    async with factory() as s:
+        r = await resolve_all(s, env)
+    with pytest.raises(ProviderBuildError) as exc:
+        build_livekit_providers(r, env)
+    msg = str(exc.value)
+    assert "use https" in msg and ".local" in msg and "api.example.com" not in msg
+    nokey = make_settings(llm_base_url="https://api.example.com/v1", llm_api_key="")
+    async with factory() as s:
+        r = await resolve_all(s, nokey)
+    with pytest.raises(ProviderBuildError, match="optional only for local endpoints"):
+        build_livekit_providers(r, nokey)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["134744072", "0x08080808", "010.0.0.1", "1.2.3", "0x7f.1", "8.8.8"],
+)
+def test_noncanonical_ipv4_hosts_are_rejected(host: str) -> None:
+    with pytest.raises(ValueError, match="canonical"):
+        normalize_base_url(f"http://{host}/v1")
+
+
+def test_canonical_hosts_stay_valid() -> None:
+    assert normalize_base_url("http://8.8.8.8/v1") == "http://8.8.8.8/v1"
+    assert normalize_base_url("http://deadbeef.example.com/v1")
+    assert normalize_base_url("http://[::1]:8000/v1")
+
+
+async def test_local_preset_with_environment_cloud_url_is_flagged(factory: Factory) -> None:
+    await put_row(factory, "llm", preset="local", model="m")
+    old_env = make_settings(llm_base_url="https://openrouter.ai/api/v1")
+    async with factory() as s:
+        r = await resolve_all(s, old_env)
+        view = provider_view(ProviderKind.LLM, await s.get(ProviderConfig, "llm"), old_env)
+    assert r.llm.env_overrides_local
+    assert any("LLM_BASE_URL" in p for p in r.problems())
+    with pytest.raises(ProviderBuildError, match="LLM_BASE_URL"):
+        build_livekit_providers(r, old_env)
+    assert view.warning and "LLM_BASE_URL" in view.warning
+    # a local environment URL, an admin URL or another preset are fine
+    for env, row in (
+        (make_settings(llm_base_url="http://ollama:11434/v1"), {"preset": "local"}),
+        (old_env, {"preset": "local", "base_url": "http://box.lan/v1"}),
+        (old_env, {"preset": "cloud-start", "base_url": None}),
+    ):
+        await put_row(factory, "llm", **row)
+        async with factory() as s:
+            ok = await resolve_all(s, env)
+            v = provider_view(ProviderKind.LLM, await s.get(ProviderConfig, "llm"), env)
+        assert not ok.llm.env_overrides_local and v.warning is None
+
+
+def test_language_normalisation_is_shared() -> None:
+    assert [normalize_language(x) for x in ("FR", " en ", "de", None, "")] == [
+        "fr",
+        "en",
+        "fr",
+        "fr",
+        "fr",
+    ]
+
+
+async def test_uppercase_language_behaves_the_same_in_view_and_factory(factory: Factory) -> None:
+    await put_row(factory, "tts", preset="local")
+    env = make_settings(tts_voice="")
+    async with factory() as s:
+        row = await s.get(ProviderConfig, "tts")
+        view = provider_view(ProviderKind.TTS, row, env, "EN")
+        runtime = await resolve_all(s, env, " EN ")
+    assert (
+        view.effective.voice == runtime.tts.voice == PRESET_DEFAULTS["local"]["tts"]["voice"]["en"]
+    )
+    # the view falls back to fr for an unsupported language; the factory refuses an explicit one
+    async with factory() as s:
+        row = await s.get(ProviderConfig, "tts")
+        assert (
+            provider_view(ProviderKind.TTS, row, env, "de").effective.voice
+            == (PRESET_DEFAULTS["local"]["tts"]["voice"]["fr"])
+        )
+        with pytest.raises(ProviderBuildError):
+            await resolve_all(s, env, "de")
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), True, "5", -0.5])
+async def test_timeout_must_be_finite_positive_number(factory: Factory, bad: Any) -> None:
+    async with factory() as s:
+        r = await resolve_all(s, make_settings())
+    with pytest.raises(ProviderBuildError, match="llm_read_timeout_s"):
+        build_livekit_providers(r, make_settings(), llm_read_timeout_s=bad)
+    assert build_livekit_providers(r, make_settings(), llm_read_timeout_s=12).llm is not None
+
+
+@pytest.mark.parametrize("char", ["\u200b", "\u202e", "\u2028", "\u2029", "\x07", "\x85"])
+def test_shared_control_char_check(char: str) -> None:
+    assert has_forbidden_chars(f"a{char}b")
+    with pytest.raises(ValueError):
+        normalize_base_url(f"http://a{char}b.example.com/v1")
+
+
+async def test_metadata_rejects_invisible_characters(factory: Factory) -> None:
+    meta = await metadata(factory)
+    for field, part in (("model", "llm"), ("voice", "tts"), ("base_url", "stt")):
+        bad = json.loads(json.dumps(meta))
+        bad[part][field] = "http://x.example.com/v1\u200b" if field == "base_url" else "a\u200bb"
+        with pytest.raises(ProviderBuildError, match="invalid provider metadata"):
+            ResolvedProviderSet.from_dispatch_metadata(bad)
+
+
+def test_admin_input_uses_the_same_invisible_char_check() -> None:
+    from pydantic import ValidationError
+
+    from voicelab.api.providers import ProviderIn
+
+    for field in ("model", "voice", "base_url"):
+        value = "https://x.example.com/v1\u200b" if field == "base_url" else "a\u200bb"
+        with pytest.raises(ValidationError):
+            ProviderIn(preset="custom", **{field: value})  # type: ignore[arg-type]

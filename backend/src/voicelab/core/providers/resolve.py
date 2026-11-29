@@ -3,15 +3,22 @@ documented defaults of the preset. One resolution used by the API views and by t
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
+from ipaddress import ip_address, ip_network
 from typing import Any
 from urllib.parse import urlsplit
 
+from voicelab.core.agent_profile import AgentLanguage
 from voicelab.core.config import Settings
 from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset
 
 DEFAULT_LANGUAGE = "fr"
 MAX_URL_LEN = 500
+LOCAL_HOSTNAMES = frozenset({"localhost", "host.docker.internal"})
+LOCAL_SUFFIXES = (".local", ".internal", ".lan", ".home.arpa", ".localdomain")
+CGNAT_NETWORK = ip_network("100.64.0.0/10")
 
 # Defaults used only when neither the database row nor the environment gives a value.
 # Data, easy to edit. Keys: preset -> kind -> {"base_url", "model", "voice": {language: voice}}.
@@ -46,6 +53,33 @@ class ResolvedProvider:
     voice: str | None
 
 
+_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_NUMERIC_LABEL = re.compile(r"^(0x[0-9a-f]*|[0-9]+)$", re.IGNORECASE)
+
+
+def has_forbidden_chars(value: str) -> bool:
+    """True for control, format (zero-width, bidi) and line or paragraph separator characters."""
+    return any(unicodedata.category(c) in _FORBIDDEN_CATEGORIES for c in value)
+
+
+def normalize_language(value: str | None) -> str:
+    """Strip and lowercase; anything that is not a supported language becomes `fr`."""
+    candidate = (value or "").strip().lower()
+    return candidate if candidate in {lang.value for lang in AgentLanguage} else DEFAULT_LANGUAGE
+
+
+def _is_noncanonical_ipv4(host: str) -> bool:
+    """Hosts made only of digits or `0x` hex labels (`134744072`, `0x08080808`, `010.0.0.1`) that
+    are not a canonical dotted IPv4: some resolvers read them as an address."""
+    if not all(_NUMERIC_LABEL.match(label) for label in host.split(".")):
+        return False
+    try:
+        ip_address(host)
+    except ValueError:
+        return True
+    return False
+
+
 def normalize_base_url(value: str | None) -> str | None:
     """http(s) only, no userinfo, query or fragment; lowercase scheme and host; no trailing
     slash. Blank means unset. Error messages never contain the value."""
@@ -54,7 +88,7 @@ def normalize_base_url(value: str | None) -> str | None:
     value = value.strip()
     if len(value) > MAX_URL_LEN:
         raise ValueError(f"base_url must be at most {MAX_URL_LEN} characters")
-    if any(c.isspace() or ord(c) < 32 for c in value):
+    if any(c.isspace() for c in value) or has_forbidden_chars(value):
         raise ValueError("base_url must not contain spaces or control characters")
     try:
         parts = urlsplit(value)
@@ -65,6 +99,8 @@ def normalize_base_url(value: str | None) -> str | None:
         raise ValueError("base_url must start with http:// or https://")
     if not parts.hostname:
         raise ValueError("base_url must contain a host")
+    if _is_noncanonical_ipv4(parts.hostname):
+        raise ValueError("base_url host must be a name or a canonical IP address")
     if "@" in parts.netloc:
         raise ValueError("base_url must not contain credentials")
     if parts.query or parts.fragment:
@@ -105,6 +141,7 @@ def resolve_provider(
     """Row value if not blank, else the environment value, else the preset default (blank means
     None). API keys are never part of this: they come only from the environment."""
     kind = ProviderKind(kind)
+    language = normalize_language(language)
     env = {
         ProviderKind.LLM: (settings.llm_base_url, settings.llm_model, ""),
         ProviderKind.STT: (settings.stt_base_url, settings.stt_model, ""),
@@ -119,3 +156,39 @@ def resolve_provider(
     if kind is not ProviderKind.TTS:
         voice = None
     return ResolvedProvider(base_url=base_url, model=model, voice=voice)
+
+
+def is_local_url(base_url: str) -> bool:
+    """Loopback, private, CGNAT (Tailscale) IP literals, dotless service names and local-suffix
+    names (`.local`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`): no key expected and
+    plain http allowed. Public addresses and names are not local."""
+    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    try:
+        ip = ip_address(host)
+    except ValueError:
+        return host in LOCAL_HOSTNAMES or "." not in host or host.endswith(LOCAL_SUFFIXES)
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None or ip.teredo is not None:
+            return False
+    if ip.is_global or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return False
+    return ip.is_private or ip.is_loopback or (ip.version == 4 and ip in CGNAT_NETWORK)
+
+
+def env_overrides_local_preset(
+    kind: ProviderKind | str, row: ProviderConfig | None, settings: Settings
+) -> bool:
+    """True when the preset is `local` but the LLM URL comes from the environment layer and is
+    not local (typically an old `.env` still holding the OpenRouter URL)."""
+    if ProviderKind(kind) is not ProviderKind.LLM or effective_preset(row) is not (
+        ProviderPreset.LOCAL
+    ):
+        return False
+    if row is not None and _clean(row.base_url):
+        return False
+    env_url = _clean(settings.llm_base_url)
+    return bool(env_url) and not is_local_url(env_url)

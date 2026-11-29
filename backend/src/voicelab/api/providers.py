@@ -32,7 +32,10 @@ from voicelab.core.providers.probe import ProbeBusy, probe_provider
 from voicelab.core.providers.resolve import (
     DEFAULT_LANGUAGE,
     effective_preset,
+    env_overrides_local_preset,
+    has_forbidden_chars,
     normalize_base_url,
+    normalize_language,
     resolve_provider,
 )
 from voicelab.core.providers.results import ProviderTestResult, parse_last_test
@@ -49,8 +52,8 @@ def _blank_to_none(value: str | None, name: str, max_len: int) -> str | None:
     value = value.strip()
     if len(value) > max_len:
         raise ValueError(f"{name} must be at most {max_len} characters")
-    if any(ord(c) < 32 for c in value):
-        raise ValueError(f"{name} must not contain control characters")
+    if has_forbidden_chars(value):
+        raise ValueError(f"{name} must not contain control or invisible characters")
     return value
 
 
@@ -137,6 +140,11 @@ class ProviderOut(BaseModel):
     effective: EffectiveProvider
     last_test: ProviderTestResult | None
     updated_at: datetime | None
+    warning: str | None = Field(
+        default=None,
+        description="Set when the effective configuration looks wrong (for example the local "
+        "preset overridden by a non-local LLM_BASE_URL from the environment).",
+    )
 
 
 class ProviderList(BaseModel):
@@ -147,8 +155,8 @@ class ProviderList(BaseModel):
 
 async def agent_language(session: DbSession) -> str:
     """Language of the agent profile (voice defaults depend on it); `fr` when unavailable."""
-    profile = await session.get(AgentProfile, "default")
-    return profile.language if profile and profile.language else DEFAULT_LANGUAGE
+    profile = await session.get(AgentProfile, "default", populate_existing=True)
+    return normalize_language(profile.language if profile else None)
 
 
 def provider_view(
@@ -171,6 +179,11 @@ def provider_view(
         ),
         last_test=parse_last_test(row.last_test) if row else None,
         updated_at=row.updated_at if row else None,
+        warning=(
+            "preset is local but LLM_BASE_URL (environment) points to a non-local endpoint"
+            if env_overrides_local_preset(kind, row, settings)
+            else None
+        ),
     )
 
 

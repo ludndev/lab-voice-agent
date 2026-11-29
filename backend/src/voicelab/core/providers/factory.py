@@ -15,9 +15,9 @@ process can resolve and serialise without loading the plugins.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from ipaddress import ip_address
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlparse
 
@@ -39,6 +39,9 @@ from voicelab.core.models import ProviderConfig, ProviderKind, ProviderPreset
 from voicelab.core.providers.resolve import (
     DEFAULT_LANGUAGE,
     effective_preset,
+    env_overrides_local_preset,
+    has_forbidden_chars,
+    is_local_url,
     normalize_base_url,
     resolve_provider,
 )
@@ -54,8 +57,6 @@ MAX_VOICE_LEN = 100
 MAX_PRESET_LEN = 32
 # Sent to endpoints that ignore the key (Ollama, Speaches...). Not a secret.
 KEYLESS_PLACEHOLDER = "not-needed"
-
-_LOOPBACK_NAMES = {"localhost", "host.docker.internal"}
 
 
 class ProviderBuildError(Exception):
@@ -73,6 +74,9 @@ class ResolvedEndpoint:
     voice: str | None  # tts only
     language: str
     has_key: bool
+    # Not part of the dispatch metadata: the preset is local but LLM_BASE_URL (environment)
+    # overrides it with a non-local URL.
+    env_overrides_local: bool = False
 
     def problems(self) -> list[str]:
         out: list[str] = []
@@ -85,6 +89,11 @@ class ResolvedEndpoint:
                 out.append(f"{self.kind}: {exc}")
         if not self.model:
             out.append(f"{self.kind}: model is not set")
+        if self.env_overrides_local:
+            out.append(
+                f"{self.kind}: preset is local but LLM_BASE_URL (environment) points to a "
+                "non-local endpoint; blank LLM_BASE_URL or set the URL in the admin"
+            )
         return out
 
 
@@ -170,7 +179,7 @@ class _EndpointModel(BaseModel):
     @field_validator("model", "voice")
     @classmethod
     def _no_control_chars(cls, value: str | None) -> str | None:
-        if value is not None and any(ord(c) < 32 or ord(c) == 127 for c in value):
+        if value is not None and has_forbidden_chars(value):
             raise ValueError("value must not contain control characters")
         return value
 
@@ -248,6 +257,7 @@ def _endpoint(
         voice=r.voice,
         language=language,
         has_key=settings.provider_key_present(kind.value),
+        env_overrides_local=env_overrides_local_preset(kind, row, settings),
     )
 
 
@@ -277,37 +287,24 @@ async def resolve_all(
 # --- LiveKit objects ----------------------------------------------------------------------
 
 
-def _is_local_endpoint(base_url: str) -> bool:
-    """Loopback, private IP literals and dotless service names (compose): no key expected.
-
-    Public (global) addresses, link-local ones (169.254.x, fe80::) and anything that is not
-    clearly local need a key."""
-    host = (urlparse(base_url).hostname or "").lower()
-    if not host:
-        return False
-    try:
-        ip = ip_address(host)
-    except ValueError:
-        return host in _LOOPBACK_NAMES or "." not in host
-    if ip.is_global or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
-        return False
-    return ip.is_private or ip.is_loopback
-
-
 def _api_key(endpoint: ResolvedEndpoint, settings: Settings, env_name: str) -> str:
     key = getattr(settings, f"{endpoint.kind}_api_key").get_secret_value().strip()
     assert endpoint.base_url is not None
-    local = _is_local_endpoint(endpoint.base_url)
+    local = is_local_url(endpoint.base_url)
     if key:
         if not local and urlparse(endpoint.base_url).scheme != "https":
             raise ProviderBuildError(
                 f"{endpoint.kind}: {env_name} would be sent over plain http to a non-local "
-                "endpoint; use https"
+                "endpoint; use https, or a private/local address, or a name ending in "
+                ".local, .internal, .lan, .home.arpa or .localdomain"
             )
         return key
     if local:
         return KEYLESS_PLACEHOLDER
-    raise ProviderBuildError(f"{endpoint.kind}: {env_name} is not set in the environment")
+    raise ProviderBuildError(
+        f"{endpoint.kind}: {env_name} is not set in the environment (a key is optional only "
+        "for local endpoints: private address or local-suffix name)"
+    )
 
 
 def build_livekit_providers(
@@ -324,8 +321,13 @@ def build_livekit_providers(
     `llm_read_timeout_s` raises the LLM read timeout (plugin default 5 s) for slow CPU-only local
     models; the STT and TTS plugins do not expose their timeouts.
     """
-    if llm_read_timeout_s is not None and not llm_read_timeout_s > 0:
-        raise ProviderBuildError("llm_read_timeout_s must be greater than 0")
+    if llm_read_timeout_s is not None and (
+        isinstance(llm_read_timeout_s, bool)
+        or not isinstance(llm_read_timeout_s, int | float)
+        or not math.isfinite(llm_read_timeout_s)
+        or llm_read_timeout_s <= 0
+    ):
+        raise ProviderBuildError("llm_read_timeout_s must be a finite number greater than 0")
     lang = _check_language(language) if language is not None else resolved.language
     if language is not None and lang != resolved.language:
         resolved = replace(
