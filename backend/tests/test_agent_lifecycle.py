@@ -281,3 +281,18 @@ async def test_end_is_always_at_max_duration_after_join(duration: int) -> None:
     assert rec.ends == []
     await clock.advance(1)
     assert rec.ends == [EndReason.MAX_DURATION]
+
+
+async def test_leave_rejoin_leave_again_uses_a_fresh_10s_window() -> None:
+    lc, clock, rec = make()
+    lc.start()
+    lc.human_joined()
+    lc.human_left()
+    await clock.advance(4)
+    lc.human_joined()
+    await clock.advance(1)
+    lc.human_left()  # second departure at t=5
+    await clock.advance(6)  # t=11: the FIRST leave timer (t=10) must be gone
+    assert rec.ends == []
+    await clock.advance(4.5)  # t=15.5: second timer fires at t=15
+    assert rec.ends == [EndReason.HUMAN_LEFT]

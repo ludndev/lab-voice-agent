@@ -43,6 +43,7 @@ Ticket T-033. Code dans `backend/src/voicelab/agent/`. Le worker s'enregistre au
   ...motif...
   </call_reason>
   ```
+- Historique du modèle : avec un motif, l'accueil parlé contient le motif mais est dit avec `add_to_chat_ctx=False` (sinon le texte de l'utilisateur apparaîtrait comme un tour de l'assistant, hors des délimiteurs). Une ligne fixe d'assistant sans motif (`build_greeting_note`) le remplace dans le contexte initial, après le message utilisateur délimité : le motif n'existe donc dans le contexte du modèle que dans `<call_reason>`. Conséquence pour T-034 : cet accueil ne passe pas par `conversation_item_added` ; sans motif, l'accueil du profil est dans l'historique comme d'habitude. Le visiteur reçoit bien l'accueil avec le motif (sous-titre publié par l'agent, vérifié).
 - Accueil (`build_greeting`) dit dès que l'humain a rejoint : avec motif « Bonjour, j'appelle pour : <motif>. » (fr) ou « Hello, I'm calling about: <motif>. » (en), qui remplace l'accueil du profil (il répéterait « Bonjour ») ; sans motif, l'accueil du profil, ou celui par défaut de la langue s'il est vide.
 - Langue : `fr` par défaut, `en` accepté ; elle règle le suffixe, l'accueil, les phrases fixes et la langue du STT (factory).
 
@@ -69,6 +70,8 @@ Minuteurs annulables pilotés par une horloge injectable ; la fin n'est atteinte
 
 Chaque callback est borné à 20 s : un callback bloqué ne bloque pas le worker, et la sortie (`delete_room` puis `ctx.shutdown`) s'exécute toujours. Vérifié avec un vrai serveur : LiveKit ferme déjà la room environ 10 s après le départ de l'humain (`departure_timeout`), donc le minuteur de 10 s de l'agent sert de filet.
 
+**Pas de reconnexion en V1.** La clé de join est à usage unique et l'API termine l'appel au premier `participant_left` : l'humain ne revient pas. Le délai de 10 s avec reprise sur la même identité est donc un filet de sécurité de l'agent, pas un comportement attendu (et LiveKit ferme de toute façon la room à peu près en même temps).
+
 ## Détection de tour, interruptions
 
 - Le STT du plugin OpenAI n'est pas en streaming : `AgentSession` l'enveloppe lui-même avec le VAD qu'on lui donne (`stt.StreamAdapter`, vérifié dans `voice/agent.py` : sans VAD il lève une erreur).
@@ -89,6 +92,8 @@ Chaque callback est borné à 20 s : un callback bloqué ne bloque pas le worker
 | `AGENT_LLM_READ_TIMEOUT_S` | Relève le délai de lecture du LLM (5 s par défaut du plugin), pour un modèle local lent |
 | `APP_ENV` | `dev`, `test`, `prod` |
 
+Journaux : `livekit.agents` écrit le texte des tours et les transcriptions (`lk.pii.text`, `lk.pii.user_transcript`) en DEBUG, niveau par défaut de `make dev-agent`. `configure_agent_logging` (appelée au démarrage de chaque job) remonte les loggers `livekit`, `livekit.agents` et ceux des plugins à INFO au moins, quel que soit `--log-level`, et un filtre jette tout enregistrement portant un champ `lk.pii.*` (cela retire aussi l'identité du participant et le nom de room de la ligne « RoomIO linked »). Vérifié avec un vrai `dev` et un faux serveur TTS : sans le correctif, le texte de l'accueil figure dans les journaux ; avec, ni le motif, ni l'accueil, ni `lk.pii` n'y figurent. Limite : `--log-level debug` ne donne donc plus les détails DEBUG de LiveKit ; on déboguera avec les niveaux de `voicelab.*` ou un correctif local.
+
 Le worker n'ouvre pas la base : `DATABASE_URL` n'est pas nécessaire avant T-034. Un `HTTPS_PROXY` ou `HTTP_PROXY` dans l'environnement est repris par le worker pour **tous** ses appels, y compris la connexion à `LIVEKIT_URL` (observé : erreur 405 vers un serveur local derrière le proxy) : le retirer pour le processus agent.
 
 ## Lancer
@@ -107,7 +112,7 @@ uv --directory backend run python -m voicelab.agent.worker download-files
 
 ## Tests
 
-Sans audio ni réseau (`backend/tests/test_agent_*.py`) : prompt (motif jamais dans les instructions, balise, injection, caractères de contrôle, longueur, fr/en), accueil, métadonnées (valide, champs manquants ou en trop, trop gros, clé présente, preset inconnu, sortie réelle de l'API), registre d'outils, outil de temps, `end_call` une seule fois, minuteurs avec horloge virtuelle (course, annulation, avertissement, arrêt dur, callback bloqué), câblage du worker avec un faux `JobContext` (métadonnées invalides, `ProviderBuildError`, personne ne rejoint, départ, durée max), et un tour de conversation avec le vrai `AgentSession` en mode texte (`session.run`, assertions `is_function_call`, `is_message`) et un LLM scripté (le paquet n'a pas de LLM factice : `tests/agent_fakes.py`). Test réel (non requis par la CI) : voir le rapport de la PR.
+Sans audio ni réseau (`backend/tests/test_agent_*.py`) : prompt (motif jamais dans les instructions, balise, injection, caractères de contrôle, longueur, fr/en), accueil, métadonnées (valide, champs manquants ou en trop, trop gros, clé présente, preset inconnu, sortie réelle de l'API), registre d'outils, outil de temps, `end_call` une seule fois, minuteurs avec horloge virtuelle (course, annulation, avertissement, arrêt dur, callback bloqué), câblage du worker avec un faux `JobContext`, le vrai `_start_session` avec de fausses classes `Agent` et `AgentSession` (instructions, contexte, accueil, `turn_detection` et interruptions explicites, outils), (métadonnées invalides, `ProviderBuildError`, personne ne rejoint, départ, durée max), et un tour de conversation avec le vrai `AgentSession` en mode texte (`session.run`, assertions `is_function_call`, `is_message`) et un LLM scripté (le paquet n'a pas de LLM factice : `tests/agent_fakes.py`). Test réel (non requis par la CI) : voir le rapport de la PR.
 
 ## Dérives de version relevées (livekit-agents 1.9.0 installé)
 

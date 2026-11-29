@@ -50,6 +50,7 @@ from voicelab.agent.observer import NoopObserver, SessionObserver, TurnRecord
 from voicelab.agent.prompt import (
     build_context_message,
     build_greeting,
+    build_greeting_note,
     build_instructions,
     goodbye,
     max_duration_warning,
@@ -93,6 +94,27 @@ def configure_agent_logging() -> None:
         cache_logger_on_first_use=False,
     )
     logging.getLogger("voicelab").setLevel(logging.DEBUG)
+    _silence_livekit_pii()
+
+
+def _drop_pii(record: logging.LogRecord) -> bool:
+    """LiveKit marks transcript and prompt text as `lk.pii.*` record fields: never emit them."""
+    return not any(key.startswith("lk.pii") for key in record.__dict__)
+
+
+def _silence_livekit_pii() -> None:
+    """`livekit.agents` logs `lk.pii.text` / `lk.pii.user_transcript` (transcript, reason) at
+    DEBUG, the `make dev-agent` default. Keep its loggers and the plugins' at INFO or above
+    whatever `--log-level` says, and drop any record carrying a `lk.pii.*` field."""
+    from livekit.agents import Plugin
+
+    loggers = [logging.getLogger("livekit"), logging.getLogger("livekit.agents")]
+    loggers += [p.logger for p in Plugin.registered_plugins if p.logger is not None]
+    for lg in loggers:
+        if lg.level == logging.NOTSET or lg.level < logging.INFO:
+            lg.setLevel(logging.INFO)
+        if _drop_pii not in lg.filters:
+            lg.addFilter(_drop_pii)
 
 
 # --- turn detection -------------------------------------------------------------------------
@@ -247,6 +269,10 @@ class CallRunner:
         context_message = build_context_message(meta.reason, language)
         if context_message is not None:
             chat_ctx.add_message(role="user", content=context_message)
+            # The spoken greeting contains the reason, so it is NOT added to the chat history
+            # (user text would otherwise appear as the model's own words, outside the
+            # delimiters). A fixed assistant line without the reason stands in for it.
+            chat_ctx.add_message(role="assistant", content=build_greeting_note(language))
 
         agent = Agent(
             instructions=build_instructions(meta.agent.system_prompt, language),
@@ -281,7 +307,11 @@ class CallRunner:
         )
         self._safe(self.observer.on_started, self.meta.call_id, language)
         greeting = build_greeting(meta.agent.greeting, meta.reason, language)
-        session.say(greeting, allow_interruptions=True)
+        session.say(
+            greeting,
+            allow_interruptions=True,
+            add_to_chat_ctx=context_message is None,
+        )
         log.info("agent.session_started", tools=len(tools))
 
     # -- lifecycle callbacks --

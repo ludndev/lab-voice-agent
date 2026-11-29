@@ -374,18 +374,25 @@ def test_turn_detection_multilingual_when_available(
     assert worker.choose_turn_detection(forced) is sentinel
 
 
-async def test_turn_detection_falls_back_to_vad_when_the_model_cannot_load(
-    settings: Any, monkeypatch: pytest.MonkeyPatch
+def test_turn_detection_falls_back_to_vad_when_the_model_cannot_load(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Real constructor, no downloaded files in the test environment: no crash."""
-    from livekit.agents.testing import fake_job_context
+    """The constructor fails when the model files are missing: no crash, VAD endpointing.
+
+    The constructor is replaced (a real one loads ~100 MB of weights when `download-files`
+    was run on the machine, which made this test slow and, once, apparently hang)."""
+    import livekit.plugins.turn_detector.multilingual as mod
+
+    def boom() -> Any:
+        raise RuntimeError("Could not find file")
 
     monkeypatch.setattr(worker, "multilingual_turn_detector_available", lambda: True)
-    forced = make_settings(agent_turn_detector="multilingual")
-    with fake_job_context():
-        detector = worker.choose_turn_detection(forced)
-    # None when the files are absent (CI), a detector object when `download-files` was run.
-    assert detector is None or type(detector).__name__ == "MultilingualModel"
+    monkeypatch.setattr(mod, "MultilingualModel", boom)
+    with capture_logs() as logs:
+        assert (
+            worker.choose_turn_detection(make_settings(agent_turn_detector="multilingual")) is None
+        )
+    assert [e["event"] for e in logs] == ["agent.turn_detection_unavailable"]
 
 
 def test_turn_detector_constants_match_the_plugin() -> None:
@@ -414,3 +421,23 @@ def test_turn_handling_is_explicit_and_never_uses_the_cloud_defaults(
     handling = worker.build_turn_handling(settings)
     assert handling["turn_detection"] == "vad"  # never absent (would build a cloud detector)
     assert handling["interruption"] == {"enabled": True, "mode": "vad"}
+
+
+def test_livekit_pii_fields_are_never_logged_even_at_debug() -> None:
+    import logging
+
+    lg = logging.getLogger("livekit.agents")
+    lg.setLevel(logging.DEBUG)  # what the CLI does with `--log-level debug`
+    lg.filters.clear()
+    worker.configure_agent_logging()  # must be enough on its own
+    assert lg.level >= logging.INFO and worker._drop_pii in lg.filters
+    lg.setLevel(logging.DEBUG)
+    worker._silence_livekit_pii()  # job-process start re-applies it
+    assert lg.level >= logging.INFO
+    assert not lg.isEnabledFor(logging.DEBUG)
+    record = logging.LogRecord("livekit.agents", logging.INFO, "f", 1, "msg", None, None)
+    record.__dict__["lk.pii.user_transcript"] = "secret words"
+    assert worker._drop_pii(record) is False
+    plain = logging.LogRecord("livekit.agents", logging.INFO, "f", 1, "msg", None, None)
+    assert worker._drop_pii(plain) is True
+    assert worker._drop_pii in lg.filters

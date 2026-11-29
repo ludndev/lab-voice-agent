@@ -106,6 +106,14 @@ def build_greeting(profile_greeting: str, reason: str | None, language: str) -> 
     return profile_greeting.strip() or DEFAULT_GREETINGS[lang]
 
 
+def build_greeting_note(language: str) -> str:
+    """Fixed assistant line that stands in for the spoken greeting in the chat history when the
+    greeting contains the reason (it must not enter the history as the model's own words)."""
+    if _lang(language) == "fr":
+        return "Bonjour, je viens de vous annoncer le motif de mon appel."
+    return "Hello, I have just told you the reason for my call."
+
+
 def goodbye(language: str) -> str:
     return (
         "Merci de votre appel, au revoir."
