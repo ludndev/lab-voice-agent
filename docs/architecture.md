@@ -58,7 +58,7 @@ Option b (écrire via un endpoint interne authentifié de l'API) change le péri
 
 ## Registre des canaux
 
-Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`) dans un registre `dict[str, Channel]` construit au démarrage de l'API (`voicelab/core/channels.py`, ticket T-030) ; le canal `web` de développement et de test y est enregistré uniquement hors production. `Channel.register_call` renvoie `None` quand la plateforme ne peut pas créer l'appel seule (question 4 de la phase 0) : on poste alors un bouton vers `/join` via `post_call_card(channel_call_id=None, fallback_url=...)`.
+Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`) dans un registre `dict[str, Channel]` construit au démarrage de l'API (fichier `voicelab/core/channels.py`, **à créer par T-030**) ; le canal `web` de développement et de test y est enregistré uniquement hors production. `Channel.register_call` renvoie `None` quand la plateforme ne peut pas créer l'appel seule (question 4 de la phase 0) : on poste alors un bouton vers `/join` via `post_call_card(channel_call_id=None, fallback_url=...)`.
 
 ## Dates et colonnes JSON
 
@@ -68,7 +68,7 @@ Le cœur retrouve un adaptateur par son nom (`Call.channel`, par exemple `slack`
 
 ## Enregistrement des routes
 
-Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (liste `ROUTERS`), que `main.py` parcourt. Les tickets ajoutent une ligne à ce registre et ne modifient pas `main.py`, ce qui évite les conflits entre PR parallèles. Le montage `StaticFiles` de l'admin reste toujours le dernier.
+Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (liste `ROUTERS`, **à créer par T-021** en même temps que `main.py`), que `main.py` parcourt. Les tickets ajoutent une ligne à ce registre et ne modifient pas `main.py`, ce qui évite les conflits entre PR parallèles. Le montage `StaticFiles` de l'admin reste toujours le dernier.
 
 ## Fichiers générés
 
@@ -87,3 +87,5 @@ Les routeurs sont déclarés dans un seul fichier, `voicelab/api/registry.py` (l
 - SQLAlchemy `TypeDecorator` et types mutables : https://docs.sqlalchemy.org/en/20/core/custom_types.html et https://docs.sqlalchemy.org/en/20/orm/extensions/mutable.html
 - Slack Calls API (`calls.add`, `calls.end`, participants) : https://docs.slack.dev/apis/web-api/ (relue en détail au ticket T-010)
 - LiveKit Agents (dispatch explicite et métadonnées) : https://docs.livekit.io/agents/ (relue en détail aux tickets T-039 et T-033)
+
+Quand `Call.channel_call_id` est `None` (mode bouton de secours), le cœur n'appelle ni `add_participant`, ni `remove_participant`, ni `end_call` sur le canal.
