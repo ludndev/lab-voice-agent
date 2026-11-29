@@ -3,6 +3,7 @@
     LIVEKIT_TEST_URL=ws://localhost:7880 LIVEKIT_TEST_API_KEY=... LIVEKIT_TEST_API_SECRET=... \
         uv run pytest tests/test_livekit_server.py
 
+Passes against the pinned server (livekit/livekit-server v1.13.11).
 Uses the client and manager of `voicelab.core.services.livekit` only: no agent worker needed.
 """
 

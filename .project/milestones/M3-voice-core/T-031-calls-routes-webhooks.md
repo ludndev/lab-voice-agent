@@ -16,3 +16,10 @@ API tests incl. 410 on reused/expired key, 401 on bad admin key, webhook signatu
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes (hand-off from T-039, see `docs/livekit-integration.md`, section "Câblage restant")
+- Call `lifecycle.schedule_missed_timer(call_id)` after `CallService.start_call`; on join / `participant_joined` call `lifecycle.cancel_timer(call_id)` then do the `ringing -> active` transition.
+- Route reject, hangup and failures through `CallLifecycle.finish_call(..., background=True)`: request paths must not await slow room/channel side effects inline. `CallService` takes an optional `lifecycle` (pass `app.state.lifecycle` and `rooms=app.state.rooms`); `mark_rejected` and `_fail` delegate to it when set so there is a single path (room delete and `Channel.end_call`).
+- Expose ONE 410 problem code for every join-key failure; keep `join_key_invalid/expired/used` in logs only (no oracle).
+- mrkdwn escaping and the installer-default allowlist remain T-041.
+- The explicit dispatch is refused for a call that is no longer live; `maximum participants` is 1 human identity (agent-kind participants are not counted).

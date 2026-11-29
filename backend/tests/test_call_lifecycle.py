@@ -16,7 +16,7 @@ from voicelab.channels.web import WebChannel
 from voicelab.core.channels import ChannelRegistry
 from voicelab.core.config import Settings
 from voicelab.core.db import create_engine, create_session_factory
-from voicelab.core.errors import CallNotFound
+from voicelab.core.errors import CallNotFound, RoomFailed
 from voicelab.core.models import (
     TERMINAL_STATUSES,
     AgentProfile,
@@ -409,7 +409,9 @@ async def test_scenario_c_rejected_without_a_channel_call(env: Env) -> None:
 
 
 async def sweep(env: Env, now: datetime, **kw: Any) -> SweepResult:
-    return await sweep_stale_calls(env.factory, env.lifecycle, now, rooms=env.rooms, **kw)
+    result = await sweep_stale_calls(env.factory, env.lifecycle, now, rooms=env.rooms, **kw)
+    await env.lifecycle.drain()
+    return result
 
 
 async def test_sweep_stale_ringing_becomes_missed(env: Env) -> None:
@@ -494,6 +496,7 @@ async def test_sweep_tolerates_livekit_down(env: Env) -> None:
 async def test_sweep_without_room_checker_skips_room_check(env: Env) -> None:
     gone = await env.new_call(CallStatus.ACTIVE, started=T0 - timedelta(seconds=120), room=False)
     await sweep_stale_calls(env.factory, env.lifecycle, T0)
+    await env.lifecycle.drain()
     assert await env.status(gone.id) == "active"
 
 
@@ -521,6 +524,8 @@ async def test_two_concurrent_sweeps_handle_each_call_once(
         sweep_stale_calls(env.factory, env.lifecycle, T0, rooms=env.rooms),
         sweep_stale_calls(env.factory, other, T0, rooms=env.rooms),
     )
+    await env.lifecycle.drain()
+    await other.drain()
     assert a.missed + b.missed == 5
     assert a.failed_overdue + b.failed_overdue == 5
     assert len(env.channel.ended) == 10  # each call ended once on the channel
@@ -580,6 +585,8 @@ async def test_lifespan_runs_the_sweep_and_closes_everything(tmp_path: Path) -> 
     # Second start: the sweep sees the stale ringing call (and LiveKit being down is tolerated).
     app = create_app(settings)
     async with app.router.lifespan_context(app):
+        await app.state.sweep_task
+        await app.state.lifecycle.drain()
         factory = app.state.session_factory
         async with factory() as s:
             status = (
@@ -599,3 +606,171 @@ def test_create_app_does_not_touch_livekit_or_the_database(tmp_path: Path) -> No
     app = create_app(settings)
     assert not hasattr(app.state, "lifecycle")
     assert not (tmp_path / "never.db").exists()
+
+
+# ------------------------------------------------------------------ hung LiveKit, background work
+
+
+async def test_hung_delete_room_does_not_leave_stale_calls_ringing(
+    env: Env, monkeypatch: Any
+) -> None:
+    import voicelab.core.services.lifecycle as lc
+
+    monkeypatch.setattr(lc, "SIDE_EFFECT_TIMEOUT_S", 0.2)
+
+    async def hang(name: str) -> None:
+        await asyncio.sleep(30)
+
+    env.fake.delete_room = hang  # type: ignore[method-assign]
+    stale = [await env.new_call(created=T0 - timedelta(seconds=90)) for _ in range(5)]
+    young = await env.new_call(created=T0 - timedelta(seconds=20))
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    result = await sweep(env, T0)  # drains: bounded by the 0.2 s side effect timeout
+    assert result.missed == 5 and result.rescheduled == 1
+    for c in stale:
+        assert await env.status(c.id) == "missed"
+    assert await env.status(young.id) == "ringing"
+    assert env.lifecycle.pending_timers() == {young.id}
+    assert loop.time() - start < 5
+    assert len(env.channel.ended) == 5  # channel end still ran after the room delete timed out
+    await env.lifecycle.shutdown()
+
+
+async def test_sweep_returns_before_side_effects_finish(env: Env) -> None:
+    release = asyncio.Event()
+
+    async def slow_delete(name: str) -> None:
+        await release.wait()
+
+    env.fake.delete_room = slow_delete  # type: ignore[method-assign]
+    calls = [await env.new_call(created=T0 - timedelta(seconds=90)) for _ in range(12)]
+    result = await sweep_stale_calls(env.factory, env.lifecycle, T0, rooms=env.rooms)
+    assert result.missed == 12  # returned while every delete is still blocked
+    for c in calls:
+        assert await env.status(c.id) == "missed"
+    assert env.channel.ended == []
+    release.set()
+    await env.lifecycle.drain()
+    assert len(env.channel.ended) == 12
+
+
+async def test_side_effect_concurrency_is_bounded(env: Env) -> None:
+    running = 0
+    peak = 0
+    release = asyncio.Event()
+
+    async def slow_delete(name: str) -> None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await release.wait()
+        running -= 1
+
+    env.fake.delete_room = slow_delete  # type: ignore[method-assign]
+    for _ in range(20):
+        c = await env.new_call(created=T0 - timedelta(seconds=90))
+        await env.lifecycle.finish_call(
+            c.id, CallStatus.MISSED, event_type="call.missed", background=True
+        )
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+    assert peak == 8
+    release.set()
+    await env.lifecycle.drain()
+    assert len(env.channel.ended) == 20
+
+
+async def test_shutdown_cancels_hung_side_effects_without_task_leaks(
+    env: Env, monkeypatch: Any
+) -> None:
+    import voicelab.core.services.lifecycle as lc
+
+    monkeypatch.setattr(lc, "SHUTDOWN_GRACE_S", 0.05)
+
+    async def hang(name: str) -> None:
+        await asyncio.sleep(60)
+
+    env.fake.delete_room = hang  # type: ignore[method-assign]
+    before = set(asyncio.all_tasks())
+    call = await env.new_call(created=T0 - timedelta(seconds=90))
+    await env.lifecycle.finish_call(
+        call.id, CallStatus.MISSED, event_type="call.missed", background=True
+    )
+    await asyncio.sleep(0.01)
+    assert env.lifecycle._background
+    await env.lifecycle.shutdown()
+    assert not env.lifecycle._background
+    assert await env.status(call.id) == "missed"
+    leaked = [t for t in asyncio.all_tasks() - before if not t.done()]
+    assert leaked == []
+    env.lifecycle.spawn_side_effects(call.id)  # closed: nothing is spawned
+    assert not env.lifecycle._background
+
+
+async def test_cancel_timer_does_not_interrupt_a_timer_already_finishing(env: Env) -> None:
+    release = asyncio.Event()
+
+    async def slow_delete(name: str) -> None:
+        await release.wait()
+
+    env.fake.delete_room = slow_delete  # type: ignore[method-assign]
+    call = await env.new_call()
+    env.lifecycle.schedule_missed_timer(call.id)
+    env.gate.set()
+    for _ in range(20):
+        await asyncio.sleep(0.005)
+    assert await env.status(call.id) == "missed"  # transition done, side effects in flight
+    assert env.lifecycle.cancel_timer(call.id) is False
+    release.set()
+    await settle(env)
+    assert env.channel.ended == [("web-1", 0)]
+
+
+async def test_call_service_delegates_reject_and_fail_to_the_lifecycle(env: Env) -> None:
+    service = CallService(
+        env.factory, env.channels, env.settings, rooms=env.rooms, lifecycle=env.lifecycle
+    )
+    started = await service.start_call(
+        channel="web", user_id="U1", conversation_id=None, reason=None
+    )
+    assert started.channel_call_id is not None
+    await service.mark_rejected(channel_call_id=started.channel_call_id, user_id="U1")
+    await env.lifecycle.drain()
+    assert await env.status(started.call_id) == "rejected"
+    assert env.fake.rooms == {}
+    assert env.channel.ended == [(started.channel_call_id, 0)]  # channel end, via the lifecycle
+    await service.mark_rejected(channel_call_id=started.channel_call_id, user_id="U1")
+    await env.lifecycle.drain()
+    assert env.channel.ended == [(started.channel_call_id, 0)]  # replay is a no-op
+
+    bad_settings = make_settings(stt_model="")
+    bad = CallService(
+        env.factory,
+        env.channels,
+        bad_settings,
+        rooms=LiveKitRoomManager(env.fake, env.factory, bad_settings),
+        lifecycle=env.lifecycle,
+    )
+    with pytest.raises(RoomFailed):
+        await bad.start_call(channel="web", user_id="U1", conversation_id=None, reason=None)
+    await env.lifecycle.drain()
+    assert env.fake.rooms == {}
+    assert env.channel.ended == [(started.channel_call_id, 0)]  # no channel call to end yet
+    async with env.factory() as s:
+        payload = (
+            await s.execute(select(CallEvent.payload).where(CallEvent.type == "call.failed"))
+        ).scalar_one()
+    assert payload["stage"] == "dispatch"
+
+
+async def test_reject_ignores_wrong_user_with_lifecycle(env: Env) -> None:
+    service = CallService(
+        env.factory, env.channels, env.settings, rooms=env.rooms, lifecycle=env.lifecycle
+    )
+    started = await service.start_call(
+        channel="web", user_id="U1", conversation_id=None, reason=None
+    )
+    assert started.channel_call_id is not None
+    await service.mark_rejected(channel_call_id=started.channel_call_id, user_id="OTHER")
+    assert await env.status(started.call_id) == "ringing"

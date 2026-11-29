@@ -16,3 +16,6 @@ Tests without audio (tools, prompt, session end) using LiveKit testing utilities
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes
+- The dispatch metadata carries `reason` (user-provided text, sanitised but still untrusted). Pass it to the model as quoted user data (for example a clearly delimited user message), never concatenated into the system prompt (prompt-injection mitigation).

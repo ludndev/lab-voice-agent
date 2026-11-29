@@ -17,6 +17,12 @@ rtc:
   # Set to true on a cloud host whose public IP is not bound to the machine.
   use_external_ip: false
 
+# Rooms are created explicitly by the API (create_room before the agent dispatch and the
+# join token): never on first join. For a manual test, create the room first
+# (`lk room create <name>`). Key: room.auto_create (LiveKit config-sample.yaml, v1.13.11).
+room:
+  auto_create: false
+
 # TURN over TLS (needed on some mobile and corporate networks). Disabled in dev:
 # it needs its own domain and certificate, see docs/runbook.md.
 # turn:

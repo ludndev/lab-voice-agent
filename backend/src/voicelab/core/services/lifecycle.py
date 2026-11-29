@@ -41,6 +41,12 @@ Sleep = Callable[[float], Awaitable[None]]
 
 MISSED_DELAY_S = 60.0
 SIDE_EFFECT_TIMEOUT_S = 10.0
+# Background side effects (room delete, channel end) run at most this many at a time.
+SIDE_EFFECT_CONCURRENCY = 8
+# `shutdown()` lets background side effects finish this long before cancelling them.
+SHUTDOWN_GRACE_S = 2.0
+# Listing rooms during the sweep must not hold the DB phase hostage.
+ROOM_CHECK_TIMEOUT_S = 5.0
 SWEEP_BATCH_SIZE = 200
 # Active calls get this long past `max_duration_s` before the sweep calls them dead.
 MAX_DURATION_GRACE_S = 60.0
@@ -75,6 +81,8 @@ class CallLifecycle:
         self.missed_delay_s = missed_delay_s
         self._timers: dict[str, asyncio.Task[None]] = {}
         self._inflight: set[asyncio.Future[bool]] = set()
+        self._background: set[asyncio.Task[None]] = set()
+        self._side_effect_slots = asyncio.Semaphore(SIDE_EFFECT_CONCURRENCY)
         self._closed = False
 
     # ------------------------------------------------------------------ transitions
@@ -86,11 +94,17 @@ class CallLifecycle:
         *,
         event_type: str,
         payload: dict[str, Any] | None = None,
+        background: bool = False,
     ) -> bool:
         """Move a live call to the terminal status `to`, then run the side effects.
 
         Returns True when THIS call applied the transition, False when another actor already
         moved the call (the loser does nothing more). Only `CallNotFound` can be raised.
+
+        `background=False` awaits the side effects (room delete, channel end: up to 10 s each).
+        Request handlers and sweeps pass `background=True`: the transition is committed when
+        this returns and the side effects run as tracked tasks (`drain()` waits for them,
+        `shutdown()` bounds them).
         """
         if to not in TERMINAL_STATUSES:
             raise ValueError("finish_call only takes a terminal status")
@@ -109,8 +123,30 @@ class CallLifecycle:
             applied = False
         self.cancel_timer(call_id)
         if applied:
-            await self.run_side_effects(call_id)
+            if background:
+                self.spawn_side_effects(call_id)
+            else:
+                await self.run_side_effects(call_id)
         return applied
+
+    def spawn_side_effects(self, call_id: str) -> None:
+        """Run `run_side_effects` as a tracked background task, `SIDE_EFFECT_CONCURRENCY` at a
+        time. After `shutdown()` nothing is spawned: a room left behind is closed by LiveKit
+        itself (`empty_timeout`) and the call is already terminal in the database."""
+        if self._closed:
+            return
+        task = asyncio.create_task(self._bounded_side_effects(call_id), name=f"end-{call_id}")
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
+
+    async def _bounded_side_effects(self, call_id: str) -> None:
+        async with self._side_effect_slots:
+            await self.run_side_effects(call_id)
+
+    async def drain(self) -> None:
+        """Wait for the background side effects started so far (tests, orderly shutdown)."""
+        while self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
 
     async def run_side_effects(self, call_id: str) -> None:
         """Delete the room and end the channel call of a TERMINAL call. Never raises.
@@ -185,20 +221,22 @@ class CallLifecycle:
             del self._timers[call_id]
 
     def cancel_timer(self, call_id: str) -> bool:
-        """Cancel the pending timer of a call (call became active or terminal). A timer that is
-        already finishing its own transition is left alone."""
-        task = self._timers.get(call_id)
-        if task is None or task is asyncio.current_task():
-            return False
-        del self._timers[call_id]
-        return task.cancel()
+        """Cancel the pending timer of a call (call became active or terminal). A timer that
+        already started its transition has left the registry (`_missed_after`): it is not
+        cancelled and finishes through the compare-and-set."""
+        task = self._timers.pop(call_id, None)
+        return task.cancel() if task is not None else False
 
     def pending_timers(self) -> set[str]:
         return set(self._timers)
 
     async def _missed_after(self, call_id: str, delay: float) -> None:
         await self._sleep(delay)
-        # From here the transition and its side effects run to the end, even on shutdown.
+        # From here the transition and its side effects run to the end, even on shutdown: leave
+        # the registry so nothing cancels this task, and shield the work.
+        current = asyncio.current_task()
+        if current is not None and self._timers.get(call_id) is current:
+            del self._timers[call_id]
         work = asyncio.ensure_future(
             self.finish_call(
                 call_id,
@@ -226,6 +264,12 @@ class CallLifecycle:
         await asyncio.gather(*tasks, return_exceptions=True)
         if self._inflight:
             await asyncio.gather(*list(self._inflight), return_exceptions=True)
+        pending = list(self._background)
+        if pending:
+            _, still = await asyncio.wait(pending, timeout=SHUTDOWN_GRACE_S)
+            for task in still:
+                task.cancel()
+            await asyncio.gather(*still, return_exceptions=True)
 
 
 # --------------------------------------------------------------------------- startup sweep
@@ -258,6 +302,11 @@ async def sweep_stale_calls(
       reached (no assumption is made).
 
     At most `limit` rows of each kind per run (oldest first); the next run takes the rest.
+
+    Order: every database transition and timer re-arming first (fast, no network), then the
+    side effects (room delete, channel end) run as tracked background tasks: a hung LiveKit
+    cannot leave a stale call `ringing`. `max_duration_s` is the profile's CURRENT value, not
+    the one the call started with.
     """
     result = SweepResult()
     delay = timedelta(seconds=lifecycle.missed_delay_s)
@@ -290,6 +339,7 @@ async def sweep_stale_calls(
                 CallStatus.MISSED,
                 event_type="call.missed",
                 payload={"reason": "not_joined_in_time", "source": "sweep"},
+                background=True,
             ):
                 result.missed += 1
         else:
@@ -306,13 +356,18 @@ async def sweep_stale_calls(
                 CallStatus.FAILED,
                 event_type="call.failed",
                 payload={"stage": "sweep", "reason": "max_duration_exceeded"},
+                background=True,
             ):
                 result.failed_overdue += 1
         else:
             candidates.append(row)
 
     if rooms is not None and candidates:
-        existing = await rooms.existing_rooms([r.room_name for r in candidates])
+        try:
+            async with asyncio.timeout(ROOM_CHECK_TIMEOUT_S):
+                existing = await rooms.existing_rooms([r.room_name for r in candidates])
+        except TimeoutError:
+            existing = None
         if existing is None:
             result.skipped_livekit_down = True
             log.warning("sweep_livekit_unreachable")
@@ -326,6 +381,7 @@ async def sweep_stale_calls(
                     CallStatus.FAILED,
                     event_type="call.failed",
                     payload={"stage": "sweep", "reason": "room_gone"},
+                    background=True,
                 ):
                     result.failed_room_gone += 1
 

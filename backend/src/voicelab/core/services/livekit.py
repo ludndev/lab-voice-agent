@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from voicelab.core.config import Settings
 from voicelab.core.errors import DispatchFailed, RoomFailed
-from voicelab.core.models import AgentProfile, Call
+from voicelab.core.models import AgentProfile, Call, CallStatus
 from voicelab.core.providers.factory import ProviderBuildError, resolve_all
 from voicelab.core.services.calls import sanitize_reason
 
@@ -40,10 +40,12 @@ MAX_DISPATCH_METADATA_BYTES = 512 * 1024
 
 # Room options (seconds). `empty_timeout`: backstop if nobody ever joins (the 60 s missed timer
 # deletes the room first). `departure_timeout`: close the room 10 s after the last participant
-# leaves (build brief section 6). `max_participants`: the user and the agent.
+# leaves (build brief section 6). `max_participants=1`: LiveKit does NOT count agent-kind
+# participants (checked on server v1.13.11), so 1 admits the agent plus ONE human identity; a
+# reconnect with the same identity works and a third identity is refused.
 ROOM_EMPTY_TIMEOUT_S = 120
 ROOM_DEPARTURE_TIMEOUT_S = 10
-ROOM_MAX_PARTICIPANTS = 2
+ROOM_MAX_PARTICIPANTS = 1
 
 REQUEST_TIMEOUT_S = 10.0
 
@@ -184,6 +186,8 @@ async def build_dispatch_metadata(
     call = await session.get(Call, call_id, populate_existing=True)
     if call is None:
         raise DispatchFailed("call not found")
+    if call.status not in (CallStatus.RINGING.value, CallStatus.ACTIVE.value):
+        raise DispatchFailed("call is not live")
     profile = await session.get(AgentProfile, "default", populate_existing=True)
     if profile is None:
         raise DispatchFailed("agent profile is missing")

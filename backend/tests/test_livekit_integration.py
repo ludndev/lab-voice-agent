@@ -101,7 +101,7 @@ async def test_create_room_options_and_idempotent_delete(factory: Factory) -> No
     assert fake.rooms["call-1"] == {
         "empty_timeout": 120,
         "departure_timeout": 10,
-        "max_participants": 2,
+        "max_participants": 1,  # agent-kind participants are not counted by LiveKit
     }
     await rooms.delete_room("call-1")
     await rooms.delete_room("call-1")  # already gone: 404 is fine
@@ -504,3 +504,15 @@ def test_map_error_non_twirp() -> None:
     err = _map_error("x", TimeoutError())
     assert isinstance(err, LiveKitError) and err.code == "TimeoutError" and err.status is None
     assert isinstance(err, Exception) and not isinstance(err, DomainError)
+
+
+async def test_no_dispatch_after_a_terminal_transition(factory: Factory) -> None:
+    call = await make_call(factory)
+    async with factory() as s, s.begin():
+        row = await s.get(Call, call.id)
+        assert row is not None
+        row.status = "missed"
+    fake = FakeLiveKit()
+    with pytest.raises(DispatchFailed, match="not live"):
+        await manager(factory, fake).dispatch_agent(call.room_name, call.id)
+    assert fake.dispatches == []
