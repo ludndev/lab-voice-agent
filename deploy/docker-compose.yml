@@ -16,7 +16,10 @@ services:
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     ports:
-      - "7880:7880"          # signalling (HTTP/WebSocket)
+      # Signalling and the room API stay on localhost: the dev API secret is public in the repo.
+      # Docker-published ports bypass ufw, so never publish 7880 on all interfaces.
+      # A tunnel or reverse proxy on the same host reaches it locally.
+      - "127.0.0.1:7880:7880"   # signalling (HTTP/WebSocket)
       - "7881:7881"          # RTC over TCP (fallback)
       - "7882:7882/udp"      # RTC over UDP (single mux port)
     healthcheck:
