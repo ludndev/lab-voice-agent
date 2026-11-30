@@ -2,7 +2,6 @@
 # Keep secrets, history, caches and build output out of the context (and so out of the images).
 .git
 .github
-.claude
 .project
 .env
 .env.*
