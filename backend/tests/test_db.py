@@ -8,6 +8,7 @@ import pytest
 from alembic import command
 from sqlalchemy import select, text
 
+from voicelab.core import migrations
 from voicelab.core.db import create_engine, create_session_factory
 from voicelab.core.migrations import BACKEND_DIR, alembic_config, run_migrations
 from voicelab.core.models import AgentProfile, ProviderConfig
@@ -201,3 +202,18 @@ async def test_seed_idempotent_and_not_overwriting(tmp_path: Path) -> None:
             assert llm.model == "admin-model"
     finally:
         await engine.dispose()
+
+
+def test_migration_files_sit_next_to_src() -> None:
+    """The API image copies alembic.ini and alembic/ next to src/ (deploy/Dockerfile.api)."""
+    assert (BACKEND_DIR / "src" / "voicelab").is_dir()
+    assert (BACKEND_DIR / "alembic.ini").is_file()
+    assert (BACKEND_DIR / "alembic" / "env.py").is_file()
+
+
+def test_missing_migration_files_fail_with_a_clear_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(migrations, "BACKEND_DIR", tmp_path)
+    with pytest.raises(FileNotFoundError, match="next to src"):
+        migrations.run_migrations()

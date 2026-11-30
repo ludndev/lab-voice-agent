@@ -2,7 +2,8 @@
 #
 # API key and secret are NOT set here: the compose file passes them to the
 # server through the LIVEKIT_KEYS environment variable, built from
-# LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env.
+# LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env (and the webhook signing key name through
+# LIVEKIT_WEBHOOK_API_KEY).
 
 port: 7880
 log_level: info
@@ -33,9 +34,14 @@ room:
 #   key_file: /certs/turn.key
 #   udp_port: 3478
 
-# Webhooks (room/participant events) are wired in T-037: the api service will
-# receive them and verify the signature with the key below.
-# webhook:
-#   api_key: <LIVEKIT_API_KEY>
-#   urls:
-#     - http://api:8000/webhooks/livekit
+# Webhooks: room and participant events are POSTed to the api (signed JWT, content type
+# application/webhook+json); the api verifies the signature with LIVEKIT_API_KEY/SECRET.
+# `api_key` is the NAME of the key used to sign (it must be one of the server keys): it is not
+# set here but through LIVEKIT_WEBHOOK_API_KEY, which the compose file fills from LIVEKIT_API_KEY
+# so the two can never differ. `urls` has no environment variable: the api is reached on the
+# compose network. Route: POST /webhooks/livekit (T-031; until it is merged the api answers 404
+# and LiveKit retries then drops the event).
+# Source: https://docs.livekit.io/home/server/webhooks/
+webhook:
+  urls:
+    - http://api:8000/webhooks/livekit
