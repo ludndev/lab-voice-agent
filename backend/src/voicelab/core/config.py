@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
@@ -87,6 +88,13 @@ class Settings(BaseSettings):
     slack_app_token: SecretStr = SecretStr("")
     slack_signing_secret: SecretStr = SecretStr("")
     slack_allowed_user_ids: CommaSeparated = []
+    # socket (default, needs SLACK_APP_TOKEN) or http (Events API on POST /slack/events, needs
+    # SLACK_SIGNING_SECRET). See docs/slack-adapter.md.
+    slack_mode: Literal["socket", "http"] = "socket"
+    # `created_by` of calls.add: `requester` (the person called) or a fixed Slack user id.
+    slack_call_created_by: str = "requester"
+    # Send the called person in calls.add `users` (pre-registered participant).
+    slack_call_invite_user: bool = True
 
     # LiveKit
     livekit_url: str = "ws://livekit:7880"
@@ -108,6 +116,17 @@ class Settings(BaseSettings):
     tts_model: str = ""
     tts_voice: str = ""
     local_llm_model: str = "qwen2.5:1.5b"
+
+    @field_validator("slack_call_created_by")
+    @classmethod
+    def _check_slack_call_created_by(cls, value: str) -> str:
+        value = value.strip()
+        if value.lower() == "requester":
+            return "requester"
+        value = value.upper()
+        if not re.fullmatch(r"[UW][A-Z0-9]{2,31}", value):
+            raise ValueError("SLACK_CALL_CREATED_BY must be `requester` or a Slack user id")
+        return value
 
     @field_validator("trusted_proxy_ips")
     @classmethod

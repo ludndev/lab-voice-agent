@@ -184,6 +184,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/channels/{channel}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the users of a channel
+         * @description Looks users up on the chat platform (Slack: `users.list`, cached for five minutes). Only
+         *     id, display name and avatar are returned, never an email address.
+         */
+        get: operations["searchChannelUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -619,6 +640,31 @@ export interface components {
              * @description Channel name, e.g. `slack`.
              */
             name: string;
+        };
+        /**
+         * ChannelUserOut
+         * @example {
+         *       "avatarUrl": "https://avatars.example.com/ada_72.png",
+         *       "displayName": "Ada Lovelace",
+         *       "id": "U0123ABCD"
+         *     }
+         */
+        ChannelUserOut: {
+            /**
+             * Avatarurl
+             * @description Small avatar, or `null`.
+             */
+            avatarUrl?: string | null;
+            /**
+             * Displayname
+             * @description Name to show in a picker.
+             */
+            displayName: string;
+            /**
+             * Id
+             * @description Platform user id (a Slack user id for `slack`).
+             */
+            id: string;
         };
         /**
          * CreateCallRequest
@@ -1579,6 +1625,79 @@ export interface operations {
             };
             /** @description Validation error (`code`: `validation_error`). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    searchChannelUsers: {
+        parameters: {
+            query: {
+                /** @description Name fragment, case-insensitive. */
+                q: string;
+                /** @description Maximum number of users. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Channel name. */
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching active human users, at most `limit`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example [
+                     *       {
+                     *         "avatarUrl": "https://avatars.example.com/ada_72.png",
+                     *         "displayName": "Ada Lovelace",
+                     *         "id": "U0123ABCD"
+                     *       }
+                     *     ]
+                     */
+                    "application/json": components["schemas"]["ChannelUserOut"][];
+                };
+            };
+            /** @description Missing or invalid bearer token (`code`: `unauthorized`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description Validation error (`validation_error`) or unknown channel (`unknown_channel`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The channel platform refused or failed (`channel_failed`). */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description The channel platform is temporarily unavailable or rate limited (`service_unavailable`). */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

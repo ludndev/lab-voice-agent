@@ -129,7 +129,7 @@ async def test_status_default(client: httpx.AsyncClient) -> None:
     assert body["api"]["version"] == "0.1.0"
     assert body["api"]["uptime_s"] >= 0
     assert body["livekit"] == {"reachable": True}
-    assert body["channels"] == []
+    assert body["channels"] == [{"name": "slack", "connected": None, "detail": "not_configured"}]
     assert [p["kind"] for p in body["providers"]] == ["llm", "stt", "tts"]
     by_kind = {p["kind"]: p for p in body["providers"]}
     assert by_kind["llm"]["key_present"] is True

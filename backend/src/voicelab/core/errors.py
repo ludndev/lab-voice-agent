@@ -65,8 +65,16 @@ class UserNotAllowed(DomainError):
 
 
 class ChannelFailed(DomainError):
+    """A channel adapter call failed. `retryable` marks transient failures (rate limit, outage,
+    timeout) as opposed to permanent ones (bad credentials, missing scope). The message only
+    ever carries a non-secret reason such as a platform error code."""
+
     code = "channel_failed"
     default_message = "The channel could not register the call."
+
+    def __init__(self, message: str | None = None, *, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class RoomFailed(DomainError):

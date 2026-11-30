@@ -29,7 +29,10 @@ from voicelab.api.middleware import RequestLogMiddleware
 from voicelab.api.ratelimit import JoinFailureLimits
 from voicelab.api.registry import ROUTERS
 from voicelab.api.static import mount_static
+from voicelab.api.status import get_channel_status_provider
+from voicelab.channels.slack import SlackChannel, register_slack_channel
 from voicelab.channels.web import register_web_channel
+from voicelab.core.channel_status import RegistryChannelStatuses
 from voicelab.core.channels import ChannelRegistry
 from voicelab.core.config import Settings, get_settings
 from voicelab.core.db import create_engine, create_session_factory
@@ -93,6 +96,25 @@ async def _startup_sweep(
         log.warning("startup_sweep_failed", error=type(exc).__name__)
 
 
+async def _start_slack(app: FastAPI, slack: SlackChannel) -> None:
+    """Start the Slack connection in the background. A failure never stops the API: the adapter
+    retries with a backoff and the status route shows the state."""
+    try:
+        if slack.http_mode:
+            app.state.slack_http = slack
+        await slack.start(app.state.calls)
+    except Exception as exc:
+        log.warning("slack_start_failed", error=type(exc).__name__)
+
+
+async def _stop_slack(slack: SlackChannel) -> None:
+    try:
+        async with asyncio.timeout(SWEEP_TIMEOUT_S):
+            await slack.stop()
+    except Exception as exc:
+        log.warning("slack_stop_failed", error=type(exc).__name__)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     if "*" in settings.cors_origins:
@@ -110,6 +132,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.session_factory = session_factory
 
+        channels: ChannelRegistry | None = getattr(app.state, "channels", None)
+        if channels is None:
+            channels = ChannelRegistry(settings.app_env)
+            register_web_channel(channels)
+            app.state.channels = channels
+        slack: SlackChannel | None = None
+        if "slack" not in channels:
+            slack = register_slack_channel(channels, settings)
+
         # LiveKit rooms, call lifecycle and startup sweep. Built here (not in create_app) so the
         # OpenAPI export and tests that never start the lifespan stay free of network and DB.
         rooms: LiveKitRoomManager | None = None
@@ -125,11 +156,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 session_factory,
                 settings,
             )
-            channels: ChannelRegistry | None = getattr(app.state, "channels", None)
-            if channels is None:
-                channels = ChannelRegistry(settings.app_env)
-                register_web_channel(channels)
-                app.state.channels = channels
             lifecycle = CallLifecycle(session_factory, channels, rooms)
             app.state.rooms = rooms
             app.state.lifecycle = lifecycle
@@ -142,6 +168,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _startup_sweep(session_factory, lifecycle, rooms), name="startup-sweep"
             )
             app.state.sweep_task = sweep_task
+            if slack is not None:
+                await _start_slack(app, slack)
         log.info("api_started", app_env=settings.app_env)
         try:
             yield
@@ -151,6 +179,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.gather(sweep_task, return_exceptions=True)
             if lifecycle is not None:
                 await lifecycle.shutdown()
+            if slack is not None:
+                await _stop_slack(slack)
             if rooms is not None:
                 await rooms.aclose()
             await engine.dispose()
@@ -173,6 +203,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(settings.app_env)
 
     install_error_handlers(app)
+    # Real channel states (T-040); tests override the dependency with their own provider.
+    provider = RegistryChannelStatuses(lambda: getattr(app.state, "channels", None))
+    app.dependency_overrides[get_channel_status_provider] = lambda: provider
     # Added first = innermost. CORS goes last so it is outermost and answers preflights itself.
     app.add_middleware(RequestLogMiddleware)
     if settings.cors_origins:
