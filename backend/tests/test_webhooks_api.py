@@ -260,6 +260,35 @@ async def test_room_finished(api: Harness, api_client: httpx.AsyncClient) -> Non
     assert await status(api, other) == "missed"
 
 
+async def test_agent_deleting_the_room_finalises_the_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    """The agent deletes the room to end a call: LiveKit then sends `participant_left`
+    (reason ROOM_DELETED) for the user and `room_finished`; either one completes it, once."""
+    call_id, room, identity = await new_call(api, api_client)
+    await joined(api_client, room, identity, "PA_1", 1000)
+    await left(api_client, room, identity, "PA_1", reason="ROOM_DELETED")
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    # the agent's own departure and the room_finished that follow change nothing
+    raw = webhook_body("participant_left", room, "agent-x", kind="AGENT", sid="PA_AG")
+    assert (await post_webhook(api_client, raw)).status_code == 200
+    assert (await post_webhook(api_client, webhook_body("room_finished", room))).status_code == 200
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+    assert len(api.channel.ended) == 1
+
+
+async def test_room_finished_alone_completes_an_active_call(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await joined(api_client, room, identity, "PA_2", 1000)
+    await post_webhook(api_client, webhook_body("room_finished", room))
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+
+
 async def test_webhook_logs_carry_no_secret(api: Harness, api_client: httpx.AsyncClient) -> None:
     call_id, room, identity = await new_call(api, api_client)
     raw = webhook_body("participant_joined", room, identity)
