@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from voicelab.api import agent, app_settings, docs, health, providers, status
+from voicelab.api import agent, app_settings, calls, docs, health, join, providers, status, webhooks
 
 ROUTERS: list[APIRouter] = [
     health.router,
@@ -21,5 +21,8 @@ ROUTERS: list[APIRouter] = [
     agent.router,
     providers.router,
     app_settings.router,
+    calls.router,
+    join.router,  # public: one-time join key in the body
+    webhooks.router,  # public: LiveKit signature
     docs.router,
 ]

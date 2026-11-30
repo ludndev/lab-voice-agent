@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from voicelab.core.errors import DomainError
+
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 PROBLEM_TYPE_PREFIX = "urn:voicelab:problem:"
 
@@ -30,6 +32,11 @@ class ErrorCode:
     INTERNAL_ERROR = "internal_error"
     SERVICE_UNAVAILABLE = "service_unavailable"
     HTTP_ERROR = "http_error"
+    # Calls (T-031). `join_gone` is the ONE public code of every join-key failure.
+    JOIN_GONE = "join_gone"
+    INVALID_CURSOR = "invalid_cursor"
+    PAYLOAD_TOO_LARGE = "payload_too_large"
+    INVALID_PAYLOAD = "invalid_payload"
 
 
 _CODE_BY_STATUS = {
@@ -172,7 +179,27 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
+# Domain error `code` -> (HTTP status, fixed public detail). Details never echo input values.
+DOMAIN_PROBLEMS: dict[str, tuple[int, str]] = {
+    "call_not_found": (404, "Call not found."),
+    "invalid_transition": (409, "This call status change is not allowed."),
+    "unknown_channel": (422, "Unknown channel."),
+    "user_not_allowed": (403, "This user may not start calls."),
+    "channel_failed": (502, "The channel could not register the call."),
+    "room_failed": (503, "The media room could not be prepared."),
+    "dispatch_failed": (503, "The voice agent could not be dispatched."),
+}
+
+
+async def _domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DomainError)
+    status, detail = DOMAIN_PROBLEMS.get(exc.code, (500, "Internal server error."))
+    code = exc.code if exc.code in DOMAIN_PROBLEMS else ErrorCode.INTERNAL_ERROR
+    return problem_response(request, status, code, detail)
+
+
 def install_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(DomainError, _domain_error_handler)
     app.add_exception_handler(ApiError, _api_error_handler)
     app.add_exception_handler(StarletteHTTPException, _http_exception_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)

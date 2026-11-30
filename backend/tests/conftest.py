@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from api_harness import api, api_client  # noqa: F401  (fixtures of the call API tests)
+
 
 @pytest.fixture(autouse=True)
 def _no_admin_static(
