@@ -122,6 +122,13 @@ class Settings(BaseSettings):
                 ) from None
         return value
 
+    # Agent worker (T-033). Read by the agent process only.
+    # auto: use the multilingual turn detector when its model files are already downloaded
+    # (`download-files`), else VAD endpointing. vad: always VAD. multilingual: require it.
+    agent_turn_detector: Literal["auto", "vad", "multilingual"] = "auto"
+    # Raises the LLM read timeout (plugin default 5 s) for slow local models. Unset: default.
+    agent_llm_read_timeout_s: float | None = Field(default=None, gt=0, le=120)
+
     @field_validator("database_url", mode="before")
     @classmethod
     def _normalize_database_url(cls, value: Any) -> Any:

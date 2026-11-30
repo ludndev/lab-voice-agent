@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-032
 - **Branch:** `feat/t-062-bench-latency`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Owns `make bench`. Measure LLM first token, STT time, TTS first byte for cloud vs local; Markdown table output.

@@ -16,3 +16,10 @@ Multi-stage uv images: Dockerfile.api builds the Next.js export (pnpm build) and
 - Tests written and passing; `make check` green.
 - Official docs read before coding and URLs noted in `docs/`.
 - PR merged only after the adversarial review loop returns APPROVE.
+
+## Notes (hand-off from T-033, see `docs/agent-worker.md`)
+- Run `python -m voicelab.agent.worker download-files` at image build (about 460 MB of turn-detector weights); without it the worker falls back to VAD turn detection.
+- The agent image needs system `tzdata` for IANA names in `get_current_time` (UTC always works).
+- Do not set `HTTPS_PROXY` / `HTTP_PROXY` for the agent service: the worker applies it to its `LIVEKIT_URL` connection too (HTTP 405 seen against a local server).
+- One DNS query to 8.8.8.8 was seen from a new job process at startup in one of six calls: investigate in the agent image (egress, which library resolves, and whether it is needed).
+- A dispatch sent before the worker has logged `registered worker` got "no servers available" and was lost: wait for the agent healthcheck (worker HTTP port 8081) before the API dispatches, and see the dispatch-retry note in T-031.
