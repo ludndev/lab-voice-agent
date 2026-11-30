@@ -5,8 +5,9 @@ with JSON metadata; `entrypoint` validates it, builds the providers from the wor
 waits for the human, runs an `AgentSession` (VAD, STT, LLM, TTS) and leaves when the lifecycle
 says so (`lifecycle.py`).
 
-The agent never touches the database or the call state: the API finalises the call from the
-LiveKit webhooks. Transcript and latency persistence is T-034 (`observer.py`).
+The agent never changes the call state: the API finalises the call from the LiveKit webhooks.
+The only thing it writes to the database is the transcript and the per-turn latencies
+(T-034: `observer.py` hooks, `recorder.py` and `persist.py` implementation).
 
 Every LiveKit API used here was checked against the installed livekit-agents 1.9.0
 (docs/agent-worker.md).
@@ -19,6 +20,7 @@ import contextlib
 import logging
 import os
 import sys
+import time
 import warnings
 from typing import Any
 
@@ -55,6 +57,7 @@ from voicelab.agent.prompt import (
     goodbye,
     max_duration_warning,
 )
+from voicelab.agent.recorder import FLUSH_TIMEOUT_S, TranscriptRecorder
 from voicelab.agent.tools import ToolDeps, build_tools
 from voicelab.core.config import Settings, SettingsError, get_settings
 from voicelab.core.logs import bind_call_id, redact_processor
@@ -234,7 +237,7 @@ class CallRunner:
         self.lifecycle.start()
         log.info("agent.joined_room", language=self.meta.language)
         if self.identity in ctx.room.remote_participants:
-            self.lifecycle.human_joined()
+            self._human_joined()
 
         join = asyncio.create_task(
             ctx.wait_for_participant(
@@ -307,11 +310,17 @@ class CallRunner:
         )
         self._safe(self.observer.on_started, self.meta.call_id, language)
         greeting = build_greeting(meta.agent.greeting, meta.reason, language)
-        session.say(
+        started_at = time.time()
+        handle = session.say(
             greeting,
             allow_interruptions=True,
             add_to_chat_ctx=context_message is None,
         )
+        if context_message is not None and hasattr(handle, "add_done_callback"):
+            # Said with add_to_chat_ctx=False: no `conversation_item_added`, so record it here.
+            handle.add_done_callback(
+                lambda h: self._record_greeting(greeting, started_at, bool(h.interrupted))
+            )
         log.info("agent.session_started", tools=len(tools))
 
     # -- lifecycle callbacks --
@@ -351,16 +360,39 @@ class CallRunner:
         log.info("agent.call_ended", reason=why)
         ctx.shutdown(why)
 
+    def _record_greeting(self, text: str, started_at: float, interrupted: bool) -> None:
+        self._safe(
+            self.observer.on_turn,
+            TurnRecord(
+                call_id=self.meta.call_id,
+                role="agent",
+                text=text,
+                created_at=started_at,
+                interrupted=interrupted,
+                greeting=True,
+            ),
+        )
+
     async def _on_job_shutdown(self, reason: str) -> None:
         self.lifecycle.stop()
         self._safe(self.observer.on_closed, self.meta.call_id, reason or "job_shutdown")
+        # The room is already deleted: flush the transcript before the process goes away,
+        # bounded (LiveKit force-kills a job that overstays its shutdown timeout).
+        try:
+            await asyncio.wait_for(self.observer.aclose(FLUSH_TIMEOUT_S), FLUSH_TIMEOUT_S + 2)
+        except Exception as exc:
+            log.warning("agent.observer_flush_failed", error_type=type(exc).__name__)
 
     # -- room events (sync callbacks, called by the rtc SDK) --
 
     def _on_participant_connected(self, participant: rtc.RemoteParticipant) -> None:
         if participant.identity == self.identity:
             log.info("agent.human_joined")
-            self.lifecycle.human_joined()
+            self._human_joined()
+
+    def _human_joined(self) -> None:
+        self._safe(self.observer.on_human_joined, self.meta.call_id)
+        self.lifecycle.human_joined()
 
     def _on_participant_disconnected(self, participant: rtc.RemoteParticipant) -> None:
         if participant.identity == self.identity:
@@ -484,7 +516,9 @@ async def entrypoint(ctx: JobContext) -> None:
     vad = ctx.proc.userdata.get("vad")
     if vad is None:  # prewarm did not run (tests, console): load it now
         vad = silero.VAD.load()
-    await run_call(ctx, settings=settings, vad=vad)
+    await run_call(
+        ctx, settings=settings, vad=vad, observer=TranscriptRecorder.from_settings(settings)
+    )
 
 
 # --- process entry --------------------------------------------------------------------------

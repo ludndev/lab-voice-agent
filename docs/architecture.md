@@ -52,7 +52,7 @@ Limites à connaître (WAL sur un volume partagé) :
 - Le mode WAL repose sur un fichier de mémoire partagée (`-shm`) et sur le verrouillage de fichiers : il n'est sûr que sur un **volume Docker nommé local, sur un seul hôte**. Il ne l'est pas sur NFS ou un autre système de fichiers réseau, ni sur certains bind mounts (Docker Desktop).
 - SQLite n'autorise qu'un seul écrivain à la fois : des erreurs `SQLITE_BUSY` sont possibles quand `api` et `agent` écrivent en même temps ; `busy_timeout` les atténue.
 - Pour plusieurs hôtes ou un usage durable : Postgres (`DATABASE_URL`).
-- Seul `api` exécute les migrations Alembic au démarrage ; l'agent n'appelle jamais `create_all` et attend que le schéma existe.
+- Seul `api` exécute les migrations Alembic au démarrage ; l'agent n'appelle jamais `create_all` et attend que le schéma existe (T-034 : « no such table » est réessayé pendant 60 s au plus, puis les lignes sont abandonnées avec un compteur, jamais l'appel). Détails dans [transcripts.md](transcripts.md).
 
 Option b (écrire via un endpoint interne authentifié de l'API) change le périmètre et nécessite l'accord de l'utilisateur ; elle n'est retenue que si le partage de la base échoue en pratique.
 

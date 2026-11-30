@@ -294,9 +294,17 @@ class Recording:
     def __init__(self) -> None:
         self.turns: list[TurnRecord] = []
         self.closed: list[str] = []
+        self.joined: list[str] = []
+        self.flushed: list[float] = []
         self.raise_always = False
 
     def on_started(self, call_id: str, language: str) -> None: ...
+
+    def on_human_joined(self, call_id: str) -> None:
+        self.joined.append(call_id)
+
+    async def aclose(self, timeout_s: float) -> None:
+        self.flushed.append(timeout_s)
 
     def on_turn(self, turn: TurnRecord) -> None:
         if self.raise_always:
@@ -350,6 +358,22 @@ async def test_observer_is_told_when_the_job_shuts_down(settings: Any) -> None:
     runner, *_ = make_runner(settings, observer=rec)
     await runner._on_job_shutdown("done")
     assert rec.closed == ["done"]
+    assert len(rec.flushed) == 1  # flushed, with a bound
+
+
+async def test_a_hanging_flush_does_not_block_the_shutdown(
+    settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(worker, "FLUSH_TIMEOUT_S", 0.05)
+    rec = Recording()
+
+    async def hang(timeout_s: float) -> None:
+        await asyncio.sleep(30)
+
+    rec.aclose = hang  # type: ignore[method-assign]
+    runner, *_ = make_runner(settings, observer=rec)
+    async with asyncio.timeout(5):
+        await runner._on_job_shutdown("done")
 
 
 def test_turn_detection_vad_when_model_not_downloaded(
