@@ -1,5 +1,8 @@
-import { Placeholder } from "@/components/placeholder";
+import type { Metadata } from "next";
+import { ChannelsPage } from "@/components/channels-page";
 
-export default function ChannelsPage() {
-  return <Placeholder title="Canaux" ticket="T-052" />;
+export const metadata: Metadata = { title: "Canaux · Administration · Voice lab" };
+
+export default function Page() {
+  return <ChannelsPage />;
 }

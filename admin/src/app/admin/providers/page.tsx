@@ -1,5 +1,8 @@
-import { Placeholder } from "@/components/placeholder";
+import type { Metadata } from "next";
+import { ProvidersPage } from "@/components/providers-page";
 
-export default function ProvidersPage() {
-  return <Placeholder title="Providers" ticket="T-052" />;
+export const metadata: Metadata = { title: "Providers · Administration · Voice lab" };
+
+export default function Page() {
+  return <ProvidersPage />;
 }

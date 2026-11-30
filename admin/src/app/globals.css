@@ -12,6 +12,8 @@
   --on-accent: #ffffff;
   --surface: #f1f1f5;
   --danger: #b42318;
+  --success: #166534;
+  --warning: #92400e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -25,6 +27,8 @@
     --on-accent: #0e0e12;
     --surface: #1a1a22;
     --danger: #ff8a80;
+    --success: #6ee7a0;
+    --warning: #fbbf24;
   }
 }
 
@@ -38,6 +42,8 @@
   --color-on-accent: var(--on-accent);
   --color-surface: var(--surface);
   --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 

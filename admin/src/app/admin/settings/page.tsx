@@ -1,5 +1,8 @@
-import { Placeholder } from "@/components/placeholder";
+import type { Metadata } from "next";
+import { SettingsPage } from "@/components/settings-page";
 
-export default function SettingsPage() {
-  return <Placeholder title="Paramètres" ticket="T-052" />;
+export const metadata: Metadata = { title: "Paramètres · Administration · Voice lab" };
+
+export default function Page() {
+  return <SettingsPage />;
 }
