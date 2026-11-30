@@ -30,8 +30,8 @@ Multi-stage uv images: Dockerfile.api builds the Next.js export (pnpm build) and
 - DNS query to 8.8.8.8: comes from the native libwebrtc library (default route probe), see `docs/docker.md`.
 
 ## Follow-ups (not done here)
-- The signed-webhook acceptance (`POST /webhooks/livekit` answers 405 until T-031 is merged) and the web-channel end-to-end (createCall, join, hangup) need T-031 and T-038: redo them with `make smoke` extended once merged.
+- The web-channel call end-to-end (create, join, real rtc participant, signed webhook, hangup) runs in `scripts/smoke_call.py` (opt-in in `make smoke`); the join page itself is T-038.
 - Dispatch retry in the API (T-031) and T-034's tolerance for an empty database when the agent starts before the api migrates (the api waits for the agent, not the reverse).
 - Image size: split the agent-only dependencies (livekit-agents plugins, onnxruntime, transformers) out of the API image with an optional dependency group (api 1.33 GB, agent 2.14 GB on disk).
-- `deploy/traefik.example.yml` and the rate-limit middleware for `/v1/calls/*/join` (T-071); `TRUSTED_PROXY_IPS` is passed to uvicorn's `FORWARDED_ALLOW_IPS`, the app has no setting of its own.
+- `deploy/traefik.example.yml` and the rate-limit middleware for `/v1/calls/*/join` (T-071); `TRUSTED_PROXY_IPS` is a validated app setting that compose passes through unchanged (the app normalises it for uvicorn).
 - Not tested on a real host: UDP media through the published 7882 port, memory and CPU under several simultaneous calls (T-036), `read_only` for the `livekit` container, Docker Hub rate limits in CI.

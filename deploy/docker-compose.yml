@@ -94,10 +94,10 @@ services:
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
       SLACK_ALLOWED_USER_IDS: ${SLACK_ALLOWED_USER_IDS:-}
-      # Reverse proxy addresses (comma-separated IPs or CIDRs) whose X-Forwarded-* headers are
-      # trusted by uvicorn. Default: nobody but the container itself. Behind Traefik set the
-      # CIDR of the proxy network (docs/docker.md).
-      FORWARDED_ALLOW_IPS: ${TRUSTED_PROXY_IPS:-127.0.0.1}
+      # Reverse proxy addresses whose X-Forwarded-* headers are trusted: the application is the
+      # only authority (validated, '*' refused). Empty: headers ignored. Behind Traefik use the
+      # normalised CIDR of the proxy network or the proxy's fixed IP (docs/docker.md).
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
     volumes:
       - voicelab-data:/data
     ports:
@@ -168,6 +168,11 @@ services:
 networks:
   voicelab:
     driver: bridge
+    # To trust a reverse proxy by network (TRUSTED_PROXY_IPS) the subnet must be known: either
+    # read it (docs/docker.md) or pin it here (choose a range free on your host):
+    # ipam:
+    #   config:
+    #     - subnet: 172.29.0.0/24
 
 volumes:
   # SQLite database. WAL needs a LOCAL named volume on ONE host (never NFS or a network share).

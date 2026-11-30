@@ -24,7 +24,16 @@ SIGNAL_PORT=$(free_port)
 TCP_PORT=$(free_port)
 UDP_PORT=$(free_port)
 {
-  grep -vE '^(API_PUBLISH_|LIVEKIT_HOST_PORT_|TRUSTED_PROXY_IPS|DOCKER_DATABASE_URL)' .env.example | grep -E '^[A-Z]'
+  grep -vE '^(API_PUBLISH_|LIVEKIT_HOST_PORT_|DOCKER_DATABASE_URL|PUBLIC_BASE_URL|LIVEKIT_PUBLIC_URL|LLM_|STT_|TTS_)' .env.example | grep -E '^[A-Z]'
+  echo "PUBLIC_BASE_URL=http://127.0.0.1:$API_PORT"
+  echo "LIVEKIT_PUBLIC_URL=ws://127.0.0.1:$SIGNAL_PORT"
+  # Placeholder providers: enough for the agent to build its session (nothing is called).
+  for kind in LLM STT TTS; do
+    echo "${kind}_BASE_URL=http://127.0.0.1:9/v1"
+    echo "${kind}_API_KEY=smoke"
+    echo "${kind}_MODEL=smoke"
+  done
+  echo "TTS_VOICE=smoke"
   echo "API_PUBLISH_ADDR=127.0.0.1"
   echo "API_PUBLISH_PORT=$API_PORT"
   echo "LIVEKIT_HOST_PORT_SIGNAL=$SIGNAL_PORT"
@@ -64,5 +73,18 @@ if compose logs --no-color agent | grep -q 'registered worker'; then
 else
   echo "FAIL agent did not log 'registered worker'"
   exit 1
+fi
+# Web-channel call with a real LiveKit participant (needs uv and the backend environment).
+# SMOKE_CALL=0 skips it; by default it runs when uv is installed.
+if [ "${SMOKE_CALL:-auto}" != 0 ] && command -v uv >/dev/null 2>&1; then
+  uv --directory backend sync --frozen --quiet
+  NO_PROXY="127.0.0.1,localhost" no_proxy="127.0.0.1,localhost" \
+    uv --directory backend run python ../scripts/smoke_call.py \
+    --api-url "$API" --admin-key "$(grep '^ADMIN_API_KEY=' "$ENV_FILE" | cut -d= -f2-)" \
+    --livekit-http-url "http://127.0.0.1:${SIGNAL_PORT}" \
+    --livekit-key "$(grep '^LIVEKIT_API_KEY=' "$ENV_FILE" | cut -d= -f2-)" \
+    --livekit-secret "$(grep '^LIVEKIT_API_SECRET=' "$ENV_FILE" | cut -d= -f2-)"
+else
+  echo "skip call smoke test (SMOKE_CALL=0 or uv not installed)"
 fi
 echo "smoke test passed (project $PROJECT, removed on exit)"

@@ -164,6 +164,12 @@ jobs:
           cache-to: type=gha,scope=voicelab-agent,mode=max
       - name: Check the images
         run: bash scripts/check_images.sh
+      # uv gives the smoke test its LiveKit SDK: it then also runs a web-channel call end to end
+      # (scripts/smoke_call.py: create, join, real participant, signed webhook, hangup).
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
       - name: Start the stack and smoke test it
         run: SMOKE_UP_FLAGS=--no-build bash scripts/smoke_stack.sh
       - name: Show logs on failure
