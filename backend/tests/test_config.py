@@ -33,6 +33,10 @@ def test_defaults_match_dev_setup() -> None:
     assert s.get_database_url().startswith("sqlite+aiosqlite:")
     assert s.cors_origins == []
     assert s.transcript_retention_days == 30
+    for bad in (-1, 36501):
+        with pytest.raises(ValueError):
+            Settings(_env_file=None, transcript_retention_days=bad)  # type: ignore[call-arg]
+    assert Settings(_env_file=None, transcript_retention_days=36500)  # type: ignore[call-arg]
 
 
 def test_comma_lists_from_env(monkeypatch: pytest.MonkeyPatch) -> None:

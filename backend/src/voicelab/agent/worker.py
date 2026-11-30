@@ -98,11 +98,24 @@ def configure_agent_logging() -> None:
     )
     logging.getLogger("voicelab").setLevel(logging.DEBUG)
     _silence_livekit_pii()
+    _silence_db_drivers()
 
 
 def _drop_pii(record: logging.LogRecord) -> bool:
     """LiveKit marks transcript and prompt text as `lk.pii.*` record fields: never emit them."""
     return not any(key.startswith("lk.pii") for key in record.__dict__)
+
+
+# These loggers print full SQL statements with their parameters (the transcript text) at DEBUG
+# (`aiosqlite`: every statement; `sqlalchemy.engine`: statements and parameters; `asyncpg`).
+DB_LOGGERS = ("aiosqlite", "sqlalchemy.engine", "sqlalchemy.pool", "asyncpg")
+
+
+def _silence_db_drivers() -> None:
+    """Keep the database drivers at WARNING or above whatever the root level or `--log-level`
+    says: at DEBUG they log INSERT statements with the transcript text."""
+    for name in DB_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def _silence_livekit_pii() -> None:

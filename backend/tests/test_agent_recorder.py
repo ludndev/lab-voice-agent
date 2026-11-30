@@ -766,3 +766,113 @@ def test_writer_requires_a_target() -> None:
     with pytest.raises(ValueError):
         TranscriptWriter()
     assert persist.is_fatal(ValueError("x")) and not persist.is_fatal(TimeoutError())
+
+
+# --- review fixes -----------------------------------------------------------------------------
+
+
+@bounded
+async def test_database_drivers_never_log_statements_at_debug(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With the root logger at DEBUG (`make dev-agent`), aiosqlite logs full INSERT statements."""
+    for name in worker.DB_LOGGERS:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+    worker.configure_agent_logging()
+    caplog.set_level(logging.DEBUG)  # root
+    ok = Db(tmp_path / "ok.db")
+    await ok.create_schema()
+    cid = await ok.add_call()
+    rec = make_recorder(ok)
+    rec.on_human_joined(cid)
+    rec.on_turn(user(cid, f"{SECRET} ok", T0 + 1))
+    await rec.aclose(5)
+    assert [t.text for t in await ok.turns(cid)] == [f"{SECRET} ok"]
+    await ok.engine.dispose()
+
+    bad = Db(tmp_path / "bad.db")  # no schema: the insert path fails
+    ft = FakeTime()
+    rec2 = make_recorder(bad, sleep=ft.sleep, monotonic=ft.monotonic, retry_window_s=3)
+    rec2.on_turn(user("C", f"{SECRET} bad", T0 + 1))
+    await rec2.aclose(5)
+    await bad.engine.dispose()
+    assert caplog.records  # the capture works
+    assert SECRET not in caplog.text
+    assert all(SECRET not in r.getMessage() for r in caplog.records)
+
+
+def test_ids_are_strictly_increasing_when_the_clock_steps_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ulid
+
+    from voicelab.agent import recorder as rmod
+
+    state = rmod._CallState()
+    ids = []
+    stamps = iter([1000.0, 1000.0, 1000.0, 500.0, 500.0, 2000.0])  # same ms, then back, then on
+    real = ulid.ULID
+
+    class Stepped:
+        @staticmethod
+        def from_int(v: int) -> Any:
+            return real.from_int(v)
+
+        @staticmethod
+        def from_str(v: str) -> Any:
+            return real.from_str(v)
+
+        def __new__(cls) -> Any:  # type: ignore[misc]
+            return real.from_timestamp(next(stamps))
+
+    monkeypatch.setattr(rmod, "ULID", Stepped)
+    started = time.monotonic()
+    for _ in range(6):
+        ids.append(TranscriptRecorder._next_id(state))
+    assert time.monotonic() - started < 1  # no redraw loop
+    assert ids == sorted(set(ids)) and len(ids) == 6
+
+
+@bounded
+async def test_integrity_errors_are_dropped_at_once_not_retried(db: Db) -> None:
+    async with db.engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE TRIGGER refuse BEFORE INSERT ON transcript_turn "
+                "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            )
+        )
+    cid = await db.add_call()
+    ft = FakeTime()
+    rec = make_recorder(db, sleep=ft.sleep, monotonic=ft.monotonic)
+    rec.on_human_joined(cid)
+    rec.on_turn(user(cid, SECRET, T0 + 1))
+    await rec.aclose(5)
+    stats = rec.writer.stats
+    assert ft.sleeps == [] and stats.retries == 0  # no retry
+    assert stats.dropped_failed >= 1 and stats.written == 0
+
+
+@bounded
+async def test_messages_without_llm_metrics_are_not_turns(db: Db) -> None:
+    """The max-duration warning, the goodbye and a greeting without a reason carry no LLM
+    metrics: transcript rows, but no `turn.latency` event and no turn number."""
+    cid = await db.add_call()
+    rec = make_recorder(db)
+    rec.on_human_joined(cid)
+    rec.on_turn(agent(cid, "Bonjour, ici Lea", T0 + 0.5))  # greeting through LiveKit
+    rec.on_turn(user(cid, "Salut", T0 + 2, transcription_delay=0.2))
+    rec.on_turn(agent(cid, "Il vous reste une minute", T0 + 2.5))  # announcement
+    rec.on_turn(agent(cid, "Oui ?", T0 + 3, llm_node_ttft=0.4))
+    rec.on_turn(agent(cid, "Au revoir", T0 + 9))
+    await rec.aclose(5)
+    assert len(await db.turns(cid)) == 5
+    assert await db.events(cid) == [
+        {
+            "turn": 1,
+            "stt_ms": 200,
+            "llm_first_token_ms": 400,
+            "tts_first_byte_ms": None,
+            "interrupted": False,
+        }
+    ]

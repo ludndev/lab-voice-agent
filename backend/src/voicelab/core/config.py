@@ -78,7 +78,7 @@ class Settings(BaseSettings):
     # Reverse proxies (IPs or CIDRs) whose X-Forwarded-For / X-Forwarded-Proto uvicorn may trust.
     # Empty (default): forwarded headers are ignored and the client is the socket peer.
     trusted_proxy_ips: CommaSeparated = []
-    transcript_retention_days: int = Field(default=30, ge=0)
+    transcript_retention_days: int = Field(default=30, ge=0, le=36500)
     # Directory of the admin static export; empty = <repo>/admin/out (T-035).
     admin_dist_dir: str = ""
 

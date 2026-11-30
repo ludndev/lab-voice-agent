@@ -52,45 +52,34 @@ async def purge_transcripts(
     total = 0
     for _ in range(max_batches):
         async with factory() as session, session.begin():
-            ids = (
-                await session.scalars(
-                    select(TranscriptTurn.id)
-                    .join(Call, Call.id == TranscriptTurn.call_id)
-                    .where(
-                        Call.status.in_(terminal),
-                        Call.ended_at.is_not(None),
-                        Call.ended_at < cutoff,
-                    )
-                    .limit(batch_size)
+            # One DELETE with a LIMITed subquery, no SELECT before it: the transaction starts
+            # with its write (SQLite cannot upgrade a read snapshot to a write without failing).
+            expired = (
+                select(TranscriptTurn.id)
+                .join(Call, Call.id == TranscriptTurn.call_id)
+                .where(
+                    Call.status.in_(terminal),
+                    Call.ended_at.is_not(None),
+                    Call.ended_at < cutoff,
                 )
-            ).all()
-            if not ids:
-                break
-            # Re-check the call state in the DELETE itself: a row is only deleted if its call is
-            # still finished and old (idempotent, and race-free against any state change).
+                .limit(batch_size)
+            )
             deleted = (
                 (
                     await session.execute(
                         delete(TranscriptTurn)
-                        .where(
-                            TranscriptTurn.id.in_(ids),
-                            TranscriptTurn.call_id.in_(
-                                select(Call.id).where(
-                                    Call.status.in_(terminal),
-                                    Call.ended_at.is_not(None),
-                                    Call.ended_at < cutoff,
-                                )
-                            ),
-                        )
+                        .where(TranscriptTurn.id.in_(expired))
                         .returning(TranscriptTurn.call_id)
                     )
                 )
                 .scalars()
                 .all()
             )
+            if not deleted:
+                break
             _record(session, Counter(deleted), now)
             total += len(deleted)
-        if len(ids) < batch_size:
+        if len(deleted) < batch_size:
             break
     return total
 
