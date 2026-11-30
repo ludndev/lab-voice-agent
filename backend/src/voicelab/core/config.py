@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
@@ -74,6 +75,9 @@ class Settings(BaseSettings):
     # Use `get_database_url()` to read the real value.
     database_url: SecretStr = SecretStr(DEFAULT_DATABASE_URL)
     cors_origins: CommaSeparated = []
+    # Reverse proxies (IPs or CIDRs) whose X-Forwarded-For / X-Forwarded-Proto uvicorn may trust.
+    # Empty (default): forwarded headers are ignored and the client is the socket peer.
+    trusted_proxy_ips: CommaSeparated = []
     transcript_retention_days: int = Field(default=30, ge=0)
     # Directory of the admin static export; empty = <repo>/admin/out (T-035).
     admin_dist_dir: str = ""
@@ -104,6 +108,19 @@ class Settings(BaseSettings):
     tts_model: str = ""
     tts_voice: str = ""
     local_llm_model: str = "qwen2.5:1.5b"
+
+    @field_validator("trusted_proxy_ips")
+    @classmethod
+    def _check_trusted_proxy_ips(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                raise ValueError(
+                    "TRUSTED_PROXY_IPS entries must be IP addresses or CIDR networks "
+                    "(for example 10.0.0.0/8 or fd00::/8); '*' and host names are refused"
+                ) from None
+        return value
 
     # Agent worker (T-033). Read by the agent process only.
     # auto: use the multilingual turn detector when its model files are already downloaded

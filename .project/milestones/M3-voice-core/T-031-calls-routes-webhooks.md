@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-030, T-039
 - **Branch:** `feat/t-031-calls-routes-webhooks`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Routes + signature-verified /webhooks/livekit (participant_joined/left, room_finished), channel-sync hooks via Channel interface.
@@ -26,3 +26,4 @@ API tests incl. 410 on reused/expired key, 401 on bad admin key, webhook signatu
 - Hand-off from T-033 (`docs/agent-worker.md`): the API does not retry a dispatch that LiveKit answered with "no servers available" right after a worker registers (seen in a real test; the job never started). Track a bounded dispatch retry (a few attempts, a few seconds apart, inside the 60 s missed window).
 - Hand-off from T-033: the agent deletes the room when it ends a call (any reason), so `participant_left` and `room_finished` (reason ROOM_DELETED included) must finalise the call.
 - V1 has no rejoin: the join key is single-use and the API completes the call at the first `participant_left`; the agent's 10 s rejoin grace is only a backstop.
+- Status of the hand-offs above: the ROOM_DELETED / room_finished finalisation and the no-rejoin rule are implemented in `backend/src/voicelab/api/webhooks.py` (tests in `test_webhooks_api.py`); the bounded dispatch retry is NOT implemented here and stays a follow-up (a dispatch refused with "no servers available" fails the call at creation).

@@ -165,3 +165,22 @@ def test_get_settings_raises_sanitized_error(monkeypatch: pytest.MonkeyPatch) ->
     text = str(info.value) + repr(info.value) + repr(info.value.__cause__)
     assert "secret-value" not in text
     assert info.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["10.0.0.0/8", "127.0.0.1, ::1", "fd00::/8", "2001:db8::1", "10.1.2.3/16, 192.168.0.1"],
+)
+def test_trusted_proxy_ips_accepts_addresses_and_networks(value: str) -> None:
+    assert make(trusted_proxy_ips=value).trusted_proxy_ips == [e.strip() for e in value.split(",")]
+
+
+@pytest.mark.parametrize(
+    "value", ["*", "10.0.0/8", "proxy.internal", '["10.0.0.1"]', "10.0.0.1, *", "10.0.0.0/99"]
+)
+def test_trusted_proxy_ips_rejects_wildcards_and_garbage(value: str) -> None:
+    with pytest.raises(ValidationError) as info:
+        make(trusted_proxy_ips=value)
+    text = str(info.value)
+    assert "TRUSTED_PROXY_IPS" in text
+    assert "proxy.internal" not in text

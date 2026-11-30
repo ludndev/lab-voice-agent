@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | [T-030](T-030-calls-state-keys.md) | Call state machine, single-use join keys, dev-only `web` channel | pr | T-023 | done |
 | [T-039](T-039-livekit-integration.md) | LiveKit room/token/dispatch, 60s missed timer, room cleanup, startup sweep | pr | T-030, T-032 | done |
-| [T-031](T-031-calls-routes-webhooks.md) | POST/GET /v1/calls, hangup, join, transcript delete, LiveKit webhook | pr | T-030, T-039 | todo |
+| [T-031](T-031-calls-routes-webhooks.md) | POST/GET /v1/calls, hangup, join, transcript delete, LiveKit webhook | pr | T-030, T-039 | done |
 | [T-032](T-032-provider-factory.md) | Provider factory (OpenAI-compatible LLM/STT/TTS) with runtime config reload | pr | T-000, T-022 | done |
 | [T-033](T-033-agent-worker.md) | LiveKit agent worker: AgentSession, tools, greeting, session end | pr | T-031, T-032 | done |
 | [T-034](T-034-transcripts-metrics.md) | Persist transcript turns and per-turn latency metrics | pr | T-033, T-031 | todo |
