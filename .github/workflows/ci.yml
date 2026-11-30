@@ -47,6 +47,12 @@ jobs:
               - 'backend/**'
               - 'admin/**'
               - 'deploy/**'
+              - 'Makefile'
+              - 'scripts/smoke_stack.sh'
+              - 'scripts/check_context.sh'
+              - 'scripts/check_images.sh'
+              - '.dockerignore'
+              - '.env.example'
               - '.github/workflows/**'
 
   hygiene:
@@ -116,30 +122,59 @@ jobs:
           pnpm build
 
   docker:
-    name: docker (compose config, build)
+    name: docker (compose config, images, stack smoke test)
     needs: changes
     if: needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Validate compose and build images
+      - name: Validate compose
         run: |
-          if [ ! -f deploy/docker-compose.yml ]; then echo "deploy/docker-compose.yml not present yet, skipping"; exit 0; fi
           cp -n .env.example .env
           docker compose -f deploy/docker-compose.yml --env-file .env config --quiet
-          docker compose -f deploy/docker-compose.yml --env-file .env build
-      - name: Start livekit and check health
+      - name: Lint Dockerfiles
         run: |
-          if [ ! -f deploy/docker-compose.yml ]; then echo "deploy/docker-compose.yml not present yet, skipping"; exit 0; fi
-          docker compose -f deploy/docker-compose.yml --env-file .env up -d --wait livekit
-          curl -fsS http://127.0.0.1:7880/
-      - name: Show livekit logs on failure
+          docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --failure-threshold warning - < deploy/Dockerfile.api
+          docker run --rm -i hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d hadolint --failure-threshold warning - < deploy/Dockerfile.agent
+      - name: Build context excludes secrets
+        run: bash scripts/check_context.sh
+      - uses: docker/setup-buildx-action@v4.4.1
+      # BuildKit cache in the GitHub Actions cache: dependency layers and the agent's 461 MB of
+      # model weights are only rebuilt when uv.lock, pnpm-lock.yaml or a Dockerfile changes.
+      # If Docker Hub answers 429, pass PYTHON_IMAGE / NODE_IMAGE build-args pointing to
+      # mirror.gcr.io (docs/docker.md).
+      - name: Build api image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.api
+          load: true
+          tags: voicelab-api:dev
+          cache-from: type=gha,scope=voicelab-api
+          cache-to: type=gha,scope=voicelab-api,mode=max
+      - name: Build agent image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.agent
+          load: true
+          tags: voicelab-agent:dev
+          cache-from: type=gha,scope=voicelab-agent
+          cache-to: type=gha,scope=voicelab-agent,mode=max
+      - name: Check the images
+        run: bash scripts/check_images.sh
+      # uv gives the smoke test its LiveKit SDK: it then also runs a web-channel call end to end
+      # (scripts/smoke_call.py: create, join, real participant, signed webhook, hangup).
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - name: Start the stack and smoke test it
+        run: SMOKE_UP_FLAGS=--no-build bash scripts/smoke_stack.sh
+      - name: Show logs on failure
         if: failure()
-        run: docker compose -f deploy/docker-compose.yml --env-file .env logs livekit || true
-      - name: Stop services
-        if: always()
-        run: |
-          if [ -f deploy/docker-compose.yml ]; then docker compose -f deploy/docker-compose.yml --env-file .env down -v; fi
+        run: docker ps -a
 
   # The single required status check for branch protection.
   ci-ok:

@@ -2,6 +2,8 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/docker-compose.yml --env-file .env
+# Host mode (make livekit-dev + make dev): LiveKit posts its webhooks to the api on the host.
+COMPOSE_HOST := $(COMPOSE) -f deploy/docker-compose.host.yml
 COMPOSE_LOCAL := $(COMPOSE) -f deploy/docker-compose.local-models.yml --profile local-models
 UV := uv --directory backend run
 # LiveKit server used by `make dev-agent` (the .env value is the Docker service name).
@@ -30,7 +32,7 @@ hooks: ## Install pre-commit git hooks
 
 ##@ Develop
 .PHONY: dev dev-api dev-agent dev-admin
-dev: ## Run API + agent (auto-reload) + admin (next dev) together
+dev: ## Run API + agent (auto-reload) + admin (next dev) on the host (LiveKit: make livekit-dev)
 	$(MAKE) -j3 dev-api dev-agent dev-admin
 
 dev-api: ## Run the API with auto-reload
@@ -96,35 +98,43 @@ build-admin: ## Build the static admin export (admin/out), served by the API on 
 	cd admin && pnpm build
 
 ##@ Docker
-.PHONY: livekit-dev build up down logs ps up-local down-local pull-models
-livekit-dev: ## Start only the dev LiveKit server (docker compose)
-	@if [ -f deploy/docker-compose.yml ]; then \
-		if [ -f .env ]; then $(COMPOSE) up -d livekit; else echo ".env missing: run make env"; exit 1; fi; \
-	else echo "skip: deploy/docker-compose.yml not present yet"; fi
+.PHONY: livekit-dev build up down logs ps smoke check-images up-local down-local pull-models check-env
+check-env:
+	@test -f .env || { echo "ERROR: .env is missing. Run 'make env', then fill in the secrets (see docs/docker.md)."; exit 1; }
 
-build: ## Build Docker images (after T-037)
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) build; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+livekit-dev: check-env ## Start only LiveKit for host mode (make dev): webhooks go to the api on the host
+	$(COMPOSE_HOST) up -d --wait livekit
 
-up: ## Start api + agent + livekit (cloud profile)
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) up -d; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+build: check-env ## Build the api and agent images (the agent image downloads about 460 MB of models)
+	$(COMPOSE) build api agent
 
-down: ## Stop all services
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) down; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+up: check-env ## Start livekit + agent + api, wait until healthy (builds missing images)
+	$(COMPOSE) up -d --build --wait
 
-logs: ## Tail logs of all services
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) logs -f --tail=100; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+down: check-env ## Stop the containers (the database volume is kept)
+	$(COMPOSE) down
 
-ps: ## Show service status
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE) ps; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+logs: check-env ## Tail logs of all services
+	$(COMPOSE) logs -f --tail=100
 
-up-local: ## Start with lightweight local models (Ollama, STT, TTS)
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) up -d; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+ps: check-env ## Show service status
+	$(COMPOSE) ps
 
-down-local: ## Stop everything including local models
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) down; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+smoke: ## Isolated check of the stack (own project, ports and volume): healthz, readyz, livekit, agent; then removes it
+	bash scripts/smoke_stack.sh
 
-pull-models: ## Pull the lightweight local LLM into Ollama
-	@if [ -f deploy/docker-compose.yml ] && [ -f .env ]; then $(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}; else echo "skip: needs deploy/docker-compose.yml (T-037) and .env (make env)"; fi
+check-images: ## Check the built images (non-root, no secrets, health) and the build context exclusions
+	bash scripts/check_context.sh
+	bash scripts/check_images.sh
+
+up-local: check-env ## Start with lightweight local models (Ollama, STT, TTS; compose file added by T-060)
+	$(COMPOSE_LOCAL) up -d
+
+down-local: check-env ## Stop everything including local models
+	$(COMPOSE_LOCAL) down
+
+pull-models: check-env ## Pull the lightweight local LLM into Ollama
+	$(COMPOSE_LOCAL) exec ollama ollama pull $${LOCAL_LLM_MODEL:-qwen2.5:1.5b}
 
 ##@ Tools
 .PHONY: bench slack-spike join-test clean

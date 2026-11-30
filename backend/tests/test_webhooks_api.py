@@ -516,3 +516,34 @@ async def test_calls_service_is_wired_by_the_lifespan(tmp_path: Path) -> None:
         assert isinstance(app.state.calls, CallService)
         assert app.state.lifecycle is not None
         assert "web" in app.state.channels
+
+
+async def test_cidr_with_host_bits_is_normalised_so_uvicorn_trusts_it(tmp_path: Path) -> None:
+    """`172.18.0.1/16` is accepted by the settings validator; uvicorn only trusts the normalised
+    network, so the options handed to it must carry `172.18.0.0/16`."""
+    settings = make_settings(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'p.db'}", trusted_proxy_ips="172.18.0.1/16"
+    )
+    assert proxy_options(settings)["forwarded_allow_ips"] == "172.18.0.0/16"
+    seen: list[Any] = []
+
+    async def probe(scope: Any, receive: Any, send: Any) -> None:
+        seen.append(scope.get("client"))
+
+    config = uvicorn.Config(probe, **proxy_options(settings))
+    config.load()
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.disconnect"}
+
+    async def send(_m: Any) -> None:
+        return None
+
+    scope = {
+        "type": "http",
+        "client": ("172.18.5.7", 5000),  # a peer inside 172.18.0.0/16, not the .1 of the entry
+        "headers": [(b"x-forwarded-for", b"203.0.113.9")],
+        "scheme": "http",
+    }
+    await config.loaded_app(scope, receive, send)  # type: ignore[arg-type]
+    assert seen[0][0] == "203.0.113.9"

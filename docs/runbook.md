@@ -1,6 +1,6 @@
 # Runbook d'exploitation
 
-Ce document décrit comment faire tourner le serveur LiveKit en développement et comment l'exposer en HTTPS. Les sections suivantes (déploiement complet, sauvegardes, etc.) seront ajoutées avec les tickets concernés.
+Ce document décrit comment faire tourner le serveur LiveKit en développement et comment l'exposer en HTTPS. La pile complète (`api`, `agent`, `livekit`) est décrite dans [docker.md](docker.md) : `make env && make up`. Les sections suivantes (sauvegardes, etc.) seront ajoutées avec les tickets concernés.
 
 ## LiveKit en développement
 
@@ -10,7 +10,7 @@ make livekit-dev    # démarre uniquement le service livekit (docker compose)
 curl http://localhost:7880/   # répond "OK" quand le serveur est prêt
 ```
 
-- Fichiers : `deploy/docker-compose.yml` (service `livekit` seul pour l'instant, image `livekit/livekit-server` épinglée) et `deploy/livekit.yaml`.
+- Fichiers : `deploy/docker-compose.yml` (services `livekit`, `agent`, `api` ; `make livekit-dev` ne démarre que `livekit`) et `deploy/livekit.yaml` (webhooks vers `http://api:8000/webhooks/livekit`).
 - La clé et le secret de l'API ne sont pas dans le fichier de configuration : le compose les transmet au serveur via `LIVEKIT_KEYS`, construit depuis `LIVEKIT_API_KEY` et `LIVEKIT_API_SECRET` de `.env`. Changez les valeurs par défaut avant toute exposition publique.
 - `LIVEKIT_NODE_IP` (optionnel, `127.0.0.1` par défaut) est l'adresse annoncée aux navigateurs pour le média WebRTC. Mettez l'IP LAN ou publique de la machine si le navigateur n'est pas sur la même machine.
 - `deploy/livekit.yaml` désactive la création automatique de rooms (`room.auto_create: false`) : l'API crée chaque room avant le dispatch de l'agent. Pour un essai manuel avec `scripts/dev_token.py`, ajouter `--create-room` (voir [livekit-integration.md](livekit-integration.md)).
@@ -37,7 +37,7 @@ Limite importante : un tunnel HTTP ne transporte que la signalisation (HTTP et W
 
 ### 2. Un serveur derrière Traefik (déploiement)
 
-Sur un serveur avec un nom de domaine, un reverse proxy Traefik termine le TLS (certificats Let's Encrypt) et redirige vers `api` (page `/join`, API) et vers `livekit` (signalisation, `wss://livekit.<domaine>`). Un exemple de configuration, `deploy/traefik.example.yml`, est prévu au ticket T-071 ; il n'existe pas encore.
+Sur un serveur avec un nom de domaine, un reverse proxy Traefik termine le TLS (certificats Let's Encrypt) et redirige vers `api` (page `/join`, API) et vers `livekit` (signalisation, `wss://livekit.<domaine>`). Un exemple de configuration, `deploy/traefik.example.yml`, est prévu au ticket T-071 ; il n'existe pas encore. Le minimum (en-têtes transmis, `TRUSTED_PROXY_IPS`, limitation de débit, `wss://`) est dans [docker.md](docker.md).
 
 ## Ports requis
 

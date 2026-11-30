@@ -1,0 +1,38 @@
+# Build context of deploy/Dockerfile.api and deploy/Dockerfile.agent is the repository root.
+# Keep secrets, history, caches and build output out of the context (and so out of the images).
+**/.git
+.github
+.project
+# Environment files at ANY depth (admin/.env.local would be inlined into the export by next build;
+# .env.example is not needed by the images either).
+**/.env
+**/.env.*
+# Belt and braces: key material
+**/*.pem
+**/*.key
+**/id_*
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.pyright
+**/.next
+**/*.tsbuildinfo
+admin/out
+admin/next-env.d.ts
+data
+**/data
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.sqlite3
+backend/tests
+docs
+scripts
+.pre-commit-config.yaml
+.gitleaksignore
+.gitignore
+.dockerignore
+*.md

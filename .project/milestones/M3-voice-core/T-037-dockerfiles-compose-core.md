@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-005, T-033, T-035
 - **Branch:** `feat/t-037-dockerfiles-compose-core`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Multi-stage uv images: Dockerfile.api builds the Next.js export (pnpm build) and copies out/; Dockerfile.agent runs download-files for agent models; non-root, healthchecks, .dockerignore. Compose adds api and agent to the T-005 livekit service and wires LiveKit webhooks (livekit.yaml webhook url http://api:8000/webhooks/livekit + API key for signing); documents the host-run equivalent for `make dev`. Adds the docker CI job (changes-detection, feeds ci-ok) and owns `make up`/`make dev`.
@@ -23,3 +23,15 @@ Multi-stage uv images: Dockerfile.api builds the Next.js export (pnpm build) and
 - Do not set `HTTPS_PROXY` / `HTTP_PROXY` for the agent service: the worker applies it to its `LIVEKIT_URL` connection too (HTTP 405 seen against a local server).
 - One DNS query to 8.8.8.8 was seen from a new job process at startup in one of six calls: investigate in the agent image (egress, which library resolves, and whether it is needed).
 - A dispatch sent before the worker has logged `registered worker` got "no servers available" and was lost: wait for the agent healthcheck (worker HTTP port 8081) before the API dispatches, and see the dispatch-retry note in T-031.
+
+## Delivered (see `docs/docker.md`)
+- `deploy/Dockerfile.api` (admin build, uv builder, non-root runtime), `deploy/Dockerfile.agent` (models at build time), root `.dockerignore`, compose with `livekit`, `agent`, `api`, webhook wiring (`LIVEKIT_WEBHOOK_API_KEY`), `make up/build/down/logs/ps/smoke`, CI `docker` job (compose config, hadolint, builds, image checks, stack smoke test).
+- Verified with a real Docker daemon: both images build, the stack becomes healthy under `read_only` + `cap_drop: ALL`, an explicit dispatch reaches the worker, LiveKit webhooks reach the api.
+- DNS query to 8.8.8.8: comes from the native libwebrtc library (default route probe), see `docs/docker.md`.
+
+## Follow-ups (not done here)
+- The web-channel call end-to-end (create, join, real rtc participant, signed webhook, hangup) runs in `scripts/smoke_call.py` (opt-in in `make smoke`); the join page itself is T-038.
+- Dispatch retry in the API (T-031) and T-034's tolerance for an empty database when the agent starts before the api migrates (the api waits for the agent, not the reverse).
+- Image size: split the agent-only dependencies (livekit-agents plugins, onnxruntime, transformers) out of the API image with an optional dependency group (api 1.33 GB, agent 2.14 GB on disk).
+- `deploy/traefik.example.yml` and the rate-limit middleware for `/v1/calls/*/join` (T-071); `TRUSTED_PROXY_IPS` is a validated app setting that compose passes through unchanged (the app normalises it for uvicorn).
+- Not tested on a real host: UDP media through the published 7882 port, memory and CPU under several simultaneous calls (T-036), `read_only` for the `livekit` container, Docker Hub rate limits in CI.

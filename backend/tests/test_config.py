@@ -7,6 +7,15 @@ from pydantic import ValidationError
 from voicelab.core.config import DEV_LIVEKIT_API_SECRET, Settings, SettingsError, get_settings
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
+# Read by deploy/docker-compose.yml only (not application settings).
+COMPOSE_ONLY = {
+    "DOCKER_DATABASE_URL",
+    "API_PUBLISH_ADDR",
+    "API_PUBLISH_PORT",
+    "LIVEKIT_HOST_PORT_SIGNAL",
+    "LIVEKIT_HOST_PORT_TCP",
+    "LIVEKIT_HOST_PORT_UDP",
+}
 PROD_OK = {
     "app_env": "prod",
     "public_base_url": "https://voice.example.com",
@@ -107,7 +116,8 @@ def test_no_secret_in_repr_or_str() -> None:
 def test_env_example_and_settings_in_sync() -> None:
     keys = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]*)=", ENV_EXAMPLE.read_text(), re.MULTILINE))
     fields = {name.upper() for name in Settings.model_fields}
-    assert keys == fields
+    assert keys - COMPOSE_ONLY == fields
+    assert keys >= COMPOSE_ONLY
 
 
 def test_failing_prod_config_never_shows_secrets() -> None:
