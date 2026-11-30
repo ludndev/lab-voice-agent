@@ -51,7 +51,7 @@ export function ChannelsPage() {
                       >
                         <span className="font-medium">{channelLabel(channel.name)}</span>
                         <Badge tone={state.tone}>{state.label}</Badge>
-                        {detail ? <span className="text-sm text-muted">{detail}</span> : null}
+                        {detail ? <span className="min-w-0 text-sm text-muted [overflow-wrap:anywhere]">{detail}</span> : null}
                       </li>
                     );
                   })}

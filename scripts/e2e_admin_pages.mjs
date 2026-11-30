@@ -362,6 +362,36 @@ try {
   assert.deepEqual((await api("GET", "/v1/agent")).json.tools, ["end_call", "get_current_time"]);
   ok("keyboard: Space toggles a tool, Enter submits");
 
+  // an edit typed while a save is in flight is kept (the form stays dirty and guarded)
+  await page.route("**/v1/agent", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return route.continue();
+  });
+  const nameInput = page.getByLabel("Nom", { exact: true });
+  await nameInput.fill("Vol1");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await page.waitForTimeout(300);
+  await nameInput.fill("Vol12");
+  await page.locator("[role=status]", { hasText: "Profil enregistré" }).waitFor();
+  assert.equal(await nameInput.inputValue(), "Vol12");
+  await page.getByText("Modifications non enregistrées.").waitFor();
+  assert.equal((await api("GET", "/v1/agent")).json.name, "Vol1");
+  dialogs.length = 0;
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await page.close({ runBeforeUnload: true });
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialogs, ["beforeunload"]);
+  page.removeAllListeners("dialog");
+  await page.unroute("**/v1/agent");
+  await page.getByRole("button", { name: "Enregistrer" }).click();
+  await page.locator("[role=status]", { hasText: "Profil enregistré" }).waitFor();
+  assert.equal((await api("GET", "/v1/agent")).json.name, "Vol12");
+  ok("agent: an edit typed during a save is kept, the form stays dirty and guarded, the next save sends it");
+
   // ---- providers page
   await goto(page, "Providers");
   assert.equal(await page.title(), "Providers · Administration · Voice lab");
@@ -490,6 +520,39 @@ try {
   await card("tts").locator("[role=status]", { hasText: /Test réussi/ }).waitFor();
   await card("tts").getByText("Premier octet audio").waitFor();
   ok("STT and TTS: saved, tested; TTS shows the first audio byte, STT only the total duration");
+
+  // an edit typed while a save is in flight is kept, the form stays dirty (and still guarded);
+  // a successful save also clears the previous test result
+  await page.route("**/v1/providers/tts", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return route.continue();
+  });
+  const ttsModel = card("tts").getByLabel("Modèle");
+  await ttsModel.fill("tts-one");
+  await saveTts.click();
+  await page.waitForTimeout(300);
+  await ttsModel.fill("tts-one-more");
+  await card("tts").locator("[role=status]", { hasText: "Configuration enregistrée." }).waitFor();
+  assert.equal(await ttsModel.inputValue(), "tts-one-more");
+  await card("tts").getByText("Modifications non enregistrées.").waitFor();
+  assert.equal((await api("GET", "/v1/providers/tts")).json.model, "tts-one");
+  await card("tts").getByText("Aucun test enregistré.").waitFor();
+  assert.equal(await card("tts").locator("[role=status]", { hasText: "Test réussi" }).count(), 0);
+  dialogs.length = 0;
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.type());
+    void dialog.dismiss();
+  });
+  await page.close({ runBeforeUnload: true });
+  await page.waitForTimeout(300);
+  assert.deepEqual(dialogs, ["beforeunload"]);
+  page.removeAllListeners("dialog");
+  await page.unroute("**/v1/providers/tts");
+  await saveTts.click();
+  await card("tts").locator("[role=status]", { hasText: "Configuration enregistrée." }).waitFor();
+  assert.equal((await api("GET", "/v1/providers/tts")).json.model, "tts-one-more");
+  ok("provider card: an edit typed during a save is kept, the form stays dirty and guarded; the old test result is cleared");
 
   // slow test: running state, aria-disabled button, one request, real 409 from the API
   expectedConsole.push(/status of 409/);
@@ -626,6 +689,31 @@ try {
     }
   }
   ok("no horizontal scroll at 320 px and 390 px on the four pages");
+
+  // long unbroken server texts (warning, channel detail) must not overflow at 320 px
+  await page.route("**/v1/providers", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const body = await response.json();
+    body.providers[0].warning = "W".repeat(400);
+    return route.fulfill({ response, json: body });
+  });
+  await page.route("**/v1/status", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.channels = [{ name: "slack", connected: false, detail: "d".repeat(400) }];
+    return route.fulfill({ response, json: body });
+  });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await goto(page, "Providers");
+  await page.getByText("WWWWWWWWWW").first().waitFor();
+  await noHorizontalScroll(page, "Providers with a 400-character warning at 320px");
+  await goto(page, "Canaux");
+  await page.getByText("dddddddddd").first().waitFor();
+  await noHorizontalScroll(page, "Canaux with a 400-character detail at 320px");
+  await page.unroute("**/v1/providers");
+  await page.unroute("**/v1/status");
+  ok("a 400-character unbroken warning and channel detail wrap at 320 px (no horizontal scroll)");
   await page.setViewportSize({ width: 1280, height: 900 });
 
   // ---- network hygiene: only the API origin, key only on /v1

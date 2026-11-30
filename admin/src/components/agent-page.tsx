@@ -22,7 +22,14 @@ import {
   toggleTool,
   validateAgent,
 } from "@/lib/agent-form";
-import { type FieldErrors, NO_ERRORS, firstInvalid, mapIssues, withoutError } from "@/lib/fields";
+import {
+  type FieldErrors,
+  NO_ERRORS,
+  firstInvalid,
+  mapIssues,
+  valuesAfterSave,
+  withoutError,
+} from "@/lib/fields";
 import { charCount, formatDuration } from "@/lib/format";
 import { useFocusOn, usePut, useResource, useUnsavedGuard } from "@/lib/hooks";
 import { callApi } from "@/lib/request";
@@ -84,6 +91,7 @@ function AgentFormView({ profile }: Readonly<{ profile: AgentProfileOut }>) {
     setJustSaved(false);
     const found = validateAgent(values);
     const body = toAgentBody(values);
+    const snapshot = values;
     if (!body) {
       setErrors(found);
       setFormError(
@@ -99,7 +107,8 @@ function AgentFormView({ profile }: Readonly<{ profile: AgentProfileOut }>) {
     if (result.ok) {
       const next = toAgentForm(result.data);
       setSaved(next);
-      setValues(next);
+      // Keep what was typed while the request was in flight (the form then stays dirty).
+      setValues((current) => valuesAfterSave(snapshot, current, next));
       setJustSaved(true);
       return;
     }

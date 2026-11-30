@@ -3,7 +3,14 @@
 import { useState } from "react";
 import { ActionStatus, Badge, Notice, ResourceView } from "@/components/ui/feedback";
 import { Button, CONTROL_CLASS, Field } from "@/components/ui/form";
-import { type FieldErrors, NO_ERRORS, firstInvalid, mapIssues, withoutError } from "@/lib/fields";
+import {
+  type FieldErrors,
+  NO_ERRORS,
+  firstInvalid,
+  mapIssues,
+  valuesAfterSave,
+  withoutError,
+} from "@/lib/fields";
 import { formatDateTime, formatMs, safeText } from "@/lib/format";
 import { useFocusOn, usePut, useRequest, useResource, useUnsavedGuard } from "@/lib/hooks";
 import {
@@ -24,6 +31,7 @@ import {
   type ProviderPreset,
   type ProviderTestResult,
   isProviderDirty,
+  isStoredTest,
   providerFocusId,
   testFailureMessage,
   toProviderBody,
@@ -112,6 +120,7 @@ function ProviderCard({ kind, initial }: Readonly<{ kind: ProviderKind; initial:
     setJustSaved(false);
     const found = validateProvider(kind, values);
     const body = toProviderBody(kind, values);
+    const snapshot = values;
     if (!body) {
       setErrors(found);
       setFormError(found.size === 1 ? "Le formulaire contient une erreur." : `Le formulaire contient ${found.size} erreurs.`);
@@ -124,9 +133,12 @@ function ProviderCard({ kind, initial }: Readonly<{ kind: ProviderKind; initial:
     if (!result) return;
     if (result.ok) {
       const next = toProviderForm(result.data);
-      setView(result.data);
+      // The previous test described the previous configuration: clear it and its live message.
+      setView({ ...result.data, last_test: null });
+      probe.reset();
       setSaved(next);
-      setValues(next);
+      // Keep what was typed while the request was in flight (the form then stays dirty).
+      setValues((current) => valuesAfterSave(snapshot, current, next));
       setJustSaved(true);
       return;
     }
@@ -146,7 +158,10 @@ function ProviderCard({ kind, initial }: Readonly<{ kind: ProviderKind; initial:
   const runTest = async () => {
     if (testing) return;
     const result = await probe.run(undefined);
-    if (result?.ok) setView((current) => ({ ...current, last_test: result.data }));
+    // A result the API did not store (configuration changed during the test) is not promoted.
+    if (result?.ok && isStoredTest(result.data)) {
+      setView((current) => ({ ...current, last_test: result.data }));
+    }
   };
 
   const reset = () => {
@@ -374,13 +389,13 @@ function LastTest({ kind, result }: Readonly<{ kind: ProviderKind; result: Provi
         {error ? (
           <>
             <dt className="text-muted">Erreur</dt>
-            <dd className="break-words">{error}</dd>
+            <dd className="min-w-0 [overflow-wrap:anywhere]">{error}</dd>
           </>
         ) : null}
         {detail ? (
           <>
             <dt className="text-muted">Information</dt>
-            <dd className="break-words">{detail}</dd>
+            <dd className="min-w-0 [overflow-wrap:anywhere]">{detail}</dd>
           </>
         ) : null}
       </dl>

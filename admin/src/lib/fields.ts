@@ -80,3 +80,21 @@ const FORBIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 export function hasForbiddenChars(value: string): boolean {
   return FORBIDDEN_CHARS.test(value);
 }
+
+/**
+ * Values to show after a successful save: the server's answer when the user has not typed since
+ * the submit (`current` still equals `snapshot`), otherwise what the user typed meanwhile, so an
+ * edit made while the request was in flight is never discarded.
+ */
+export function valuesAfterSave<T extends object>(snapshot: T, current: T, next: T): T {
+  const keys = Object.keys(snapshot) as (keyof T)[];
+  const unchanged = keys.every((key) => {
+    const a = snapshot[key];
+    const b = current[key];
+    if (Array.isArray(a) && Array.isArray(b)) {
+      return a.length === b.length && a.every((value, index) => value === b[index]);
+    }
+    return a === b;
+  });
+  return unchanged ? next : current;
+}

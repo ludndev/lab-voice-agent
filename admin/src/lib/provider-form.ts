@@ -140,12 +140,14 @@ export function validateProvider(kind: ProviderKind, form: ProviderForm): FieldE
     errors.set("model", "Le modèle contient des caractères de contrôle ou invisibles.");
   }
   const voice = form.voice.trim();
-  if (kind !== "tts" && voice.length > 0) {
-    errors.set("voice", "La voix n'existe que pour la synthèse vocale (TTS).");
-  } else if (charCount(voice) > PROVIDER_LIMITS.voice) {
-    errors.set("voice", `La voix ne peut pas dépasser ${PROVIDER_LIMITS.voice} caractères.`);
-  } else if (hasForbiddenChars(voice)) {
-    errors.set("voice", "La voix contient des caractères de contrôle ou invisibles.");
+  // The voice input only exists for TTS: a legacy value kept for llm/stt is not rendered, so it
+  // is neither validated nor sent (the body drops it).
+  if (kind === "tts") {
+    if (charCount(voice) > PROVIDER_LIMITS.voice) {
+      errors.set("voice", `La voix ne peut pas dépasser ${PROVIDER_LIMITS.voice} caractères.`);
+    } else if (hasForbiddenChars(voice)) {
+      errors.set("voice", "La voix contient des caractères de contrôle ou invisibles.");
+    }
   }
   return errors;
 }
@@ -192,6 +194,11 @@ export const PROVIDER_SERVER_SPEC: FieldSpec = {
     ["voice", "Voix non valide : réservée au TTS, sans caractères de contrôle ou invisibles."],
   ]),
 };
+
+/** The API stores a probe result unless the configuration changed during the test. */
+export function isStoredTest(result: ProviderTestResult): boolean {
+  return !(result.detail ?? "").includes("result not stored");
+}
 
 /** French text for the outcome of a status code on the test route. */
 export function testFailureMessage(status: number, fallback: string): string {

@@ -2,11 +2,14 @@
  * Small client hooks for the admin pages (no data library): `useResource` reads, `usePut`
  * sends, `useUnsavedGuard` protects unsaved edits. All requests go through the typed client
  * (`getApiClient`), so the Bearer middleware and the 401 -> logout behaviour of the auth
- * controller apply unchanged.
+ * controller apply unchanged. The request and guard logic lives in `runner.ts` (unit tested).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { ApiFailure, ApiResult } from "@/lib/request";
+import { IDLE, type RequestState, createRunner, installUnloadGuard } from "@/lib/runner";
+
+export type { RequestState } from "@/lib/runner";
 
 export type ResourceState<T> =
   | { status: "loading" }
@@ -44,14 +47,6 @@ export function useResource<T>(
   return { state, reload };
 }
 
-export type RequestState<T> =
-  | { status: "idle" }
-  | { status: "running" }
-  | { status: "done"; data: T }
-  | { status: "error"; error: ApiFailure };
-
-const IDLE = { status: "idle" } as const;
-
 /**
  * Runs one request at a time (a second `run` while one is pending is ignored) and keeps its
  * state. Used for PUT (save) and for the provider test (POST). An answer arriving after the
@@ -66,39 +61,15 @@ export function useRequest<TBody, TData>(
   reset: () => void;
 } {
   const [state, setState] = useState<RequestState<TData>>(IDLE);
-  const pending = useRef(false);
-  const mounted = useRef(false);
-
+  const [runner] = useState(() => createRunner<TBody, TData>(send, setState));
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  const run = useCallback(
-    async (body: TBody) => {
-      if (pending.current) return undefined;
-      pending.current = true;
-      setState({ status: "running" });
-      try {
-        const result = await send(body);
-        if (mounted.current) {
-          setState(result.ok ? { status: "done", data: result.data } : { status: "error", error: result });
-        }
-        return result;
-      } finally {
-        pending.current = false;
-      }
-    },
-    [send],
-  );
-
-  const reset = useCallback(() => {
-    if (!pending.current) setState(IDLE);
-  }, []);
-
-  return { state, run, reset };
+    runner.setSend(send); // the latest closure, used by the next run
+  });
+  useEffect(() => {
+    runner.attach(); // StrictMode runs setup, cleanup, setup
+    return () => runner.detach();
+  }, [runner]);
+  return { state, run: runner.run, reset: runner.reset };
 }
 
 /** `usePut`: a save is a request that sends a body and keeps the outcome. */
@@ -106,15 +77,7 @@ export const usePut = useRequest;
 
 /** Asks the browser to confirm leaving the page, only while `dirty` is true. */
 export function useUnsavedGuard(dirty: boolean): void {
-  useEffect(() => {
-    if (!dirty) return undefined;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = ""; // legacy browsers need a value to show the prompt
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirty]);
+  useEffect(() => installUnloadGuard(window, dirty), [dirty]);
 }
 
 /** Moves focus to the element with `id` when `request` changes (a counter bumped on submit errors). */

@@ -149,6 +149,13 @@ export function toAgentBody(form: AgentForm): AgentProfileIn | undefined {
   };
 }
 
+/** Durations compare as numbers ("0600" equals "600"); unparsable text compares as trimmed text. */
+function sameDuration(a: string, b: string): boolean {
+  const x = parseDuration(a);
+  const y = parseDuration(b);
+  return x !== undefined && y !== undefined ? x === y : a.trim() === b.trim();
+}
+
 /** True when `current` differs from the last saved form (tools compared as a set, text trimmed). */
 export function isAgentDirty(saved: AgentForm, current: AgentForm): boolean {
   return (
@@ -156,7 +163,7 @@ export function isAgentDirty(saved: AgentForm, current: AgentForm): boolean {
     saved.language !== current.language ||
     saved.system_prompt.trim() !== current.system_prompt.trim() ||
     saved.greeting.trim() !== current.greeting.trim() ||
-    saved.max_duration_s.trim() !== current.max_duration_s.trim() ||
+    !sameDuration(saved.max_duration_s, current.max_duration_s) ||
     orderedTools(saved.tools).join(",") !== orderedTools(current.tools).join(",")
   );
 }

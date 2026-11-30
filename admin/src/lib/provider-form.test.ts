@@ -73,10 +73,10 @@ describe("validateProvider", () => {
     expect(validateProvider("tts", form()).size).toBe(0);
   });
 
-  it("refuses a voice for llm and stt, mirroring the server", () => {
-    expect(validateProvider("llm", form({ voice: "x" })).get("voice")).toContain("TTS");
-    expect(validateProvider("stt", form({ voice: "x" })).has("voice")).toBe(true);
-    expect(validateProvider("llm", form({ voice: "" })).size).toBe(0);
+  it("ignores the hidden voice of llm and stt (dropped from the body)", () => {
+    expect(validateProvider("llm", form({ voice: "x" })).size).toBe(0);
+    expect(validateProvider("stt", form({ voice: "x" })).size).toBe(0);
+    expect(toProviderBody("stt", form({ voice: "x" }))?.voice).toBeNull();
   });
 
   it("checks lengths and invisible characters of model and voice", () => {

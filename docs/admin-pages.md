@@ -54,9 +54,23 @@ Les variables d'environnement (liste d'autorisation Slack, URL publiques, réten
 - Nouveaux jetons de couleur `--success` et `--warning` (clair `#166534` et `#92400e`, sombre `#6ee7a0` et `#fbbf24`) : rapports de contraste mesurés sur `--background` / `--surface` : succès 7,1 / 6,3 (clair), 12,5 / 11,2 (sombre) ; avertissement 7,1 / 6,3 (clair), 11,5 / 10,4 (sombre). Bordures de champ : `--field` (voir admin-shell.md).
 - Chaque page a son `<title>` (métadonnées de la page serveur).
 
+## Enregistrement et modifications en cours
+
+- Une modification tapée pendant qu'un enregistrement est en vol n'est jamais perdue : à la réponse, la dernière valeur enregistrée est mise à jour, mais les champs ne sont remplacés par la réponse que si rien n'a changé depuis l'envoi (`valuesAfterSave`). Sinon le formulaire reste modifié (marqueur et garde `beforeunload` conservés) et le prochain enregistrement envoie la modification.
+- Après un enregistrement de provider réussi, le résultat du dernier test et son message sont effacés (ils décrivaient l'ancienne configuration). Un résultat que l'API n'a pas stocké (« result not stored » : configuration changée pendant le test) n'est pas promu en « Dernier test ».
+- La voix d'un provider LLM ou STT (valeur héritée, champ non affiché) n'est ni validée ni envoyée. La durée maximale est comparée comme un nombre (`0600` égale `600`).
+
+## Limites connues
+
+- Deux onglets (ou deux administrateurs) : le dernier enregistrement l'emporte, sans détection de conflit (le `PUT` remplace tout le profil).
+- Session expirée pendant une modification : un 401 ramène à l'écran de connexion et les valeurs saisies non enregistrées sont perdues.
+- Les liens de la navigation interne ne sont pas gardés contre les modifications non enregistrées (seul `beforeunload` l'est).
+
+Ces points sont suivis dans `.project/backlog/` (F-020 à F-022).
+
 ## Blocs partagés
 
-`src/components/ui/form.tsx` (`Field`, `FieldGroup`, `Button`), `src/components/ui/feedback.tsx` (`Badge`, `ActionStatus`, `Notice`, `ResourceView`, `CopyButton`), `src/lib/hooks.ts` (`useResource` : chargement, erreur, relance, annulation au démontage, sûr sous StrictMode ; `usePut` / `useRequest` : un envoi à la fois ; `useUnsavedGuard`), `src/lib/request.ts` (résultat typé), `src/lib/fields.ts`, `agent-form.ts`, `provider-form.ts`, `channels.ts`, `format.ts` (logique pure, testée par vitest). Aucune dépendance ajoutée.
+`src/components/ui/form.tsx` (`Field`, `FieldGroup`, `Button`), `src/components/ui/feedback.tsx` (`Badge`, `ActionStatus`, `Notice`, `ResourceView`, `CopyButton`), `src/lib/hooks.ts` (`useResource` : chargement, erreur, relance, annulation au démontage, sûr sous StrictMode ; `usePut` / `useRequest` : un envoi à la fois ; `useUnsavedGuard`, dont la logique est dans `src/lib/runner.ts`, testée sous Node), `src/lib/request.ts` (résultat typé), `src/lib/fields.ts`, `agent-form.ts`, `provider-form.ts`, `channels.ts`, `format.ts` (logique pure, testée par vitest). Aucune dépendance ajoutée.
 
 ## Tests
 

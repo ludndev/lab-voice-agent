@@ -61,7 +61,7 @@ export function Notice({
 }: Readonly<{ tone: "warn" | "info"; role?: "alert" | "status"; children: React.ReactNode }>) {
   const look = tone === "warn" ? "border-warning" : "border-field";
   return (
-    <div role={role} className={`rounded-md border-2 bg-surface px-3 py-2 text-sm ${look}`}>
+    <div role={role} className={`rounded-md border-2 bg-surface px-3 py-2 text-sm [overflow-wrap:anywhere] ${look}`}>
       {children}
     </div>
   );
