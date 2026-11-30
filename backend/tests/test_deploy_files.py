@@ -30,3 +30,14 @@ def test_compose_has_no_env_file_and_passes_no_proxy_variable() -> None:
     assert "env_file" not in text
     assert "https_proxy" not in text
     assert "http_proxy" not in text
+
+
+def test_api_image_copies_the_pnpm_workspace_file_before_the_frozen_install() -> None:
+    # The lockfile records the `overrides` declared in admin/pnpm-workspace.yaml: without that
+    # file in the build stage, `pnpm install --frozen-lockfile` fails (LOCKFILE_CONFIG_MISMATCH).
+    lines = _config_lines("Dockerfile.api")
+    copy = next(i for i, line in enumerate(lines) if line.startswith("COPY admin/package.json"))
+    install = next(i for i, line in enumerate(lines) if "pnpm install --frozen-lockfile" in line)
+    assert "admin/pnpm-workspace.yaml" in lines[copy]
+    assert "admin/pnpm-lock.yaml" in lines[copy]
+    assert copy < install

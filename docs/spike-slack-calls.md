@@ -54,7 +54,7 @@ Un seul process à la fois : une deuxième instance ouvrirait une deuxième conn
 
 ## 3 bis. Page de test `/join` (T-011, jetable)
 
-Page statique `scripts/join_test/index.html` (la vraie page est T-038) : elle charge `livekit-client` 2.23.0 depuis jsDelivr (version épinglée, avec SRI), demande le micro, affiche un vumètre, des boutons Couper le micro / Raccrocher et l'état de la connexion en français. Elle n'utilise ni suivi ni stockage local. L'URL et le jeton sont préremplis au chargement mais ne sont utilisés qu'au clic sur **Rejoindre** (les paramètres `id` et `k` de la `join_url` du spike sont acceptés et ignorés ; les champs peuvent aussi être collés à la main).
+Page statique `scripts/join_test/index.html` (la vraie page est T-038, décrite dans [join-page.md](join-page.md) ; celle-ci reste pour le spike) : elle charge `livekit-client` 2.23.0 depuis jsDelivr (version épinglée, avec SRI), demande le micro, affiche un vumètre, des boutons Couper le micro / Raccrocher et l'état de la connexion en français. Elle n'utilise ni suivi ni stockage local. L'URL et le jeton sont préremplis au chargement mais ne sont utilisés qu'au clic sur **Rejoindre** (les paramètres `id` et `k` de la `join_url` du spike sont acceptés et ignorés ; les champs peuvent aussi être collés à la main).
 
 ```
 make join-test        # sert la page sur http://localhost:8080/ (et /join/) ; localhost est un contexte sécurisé

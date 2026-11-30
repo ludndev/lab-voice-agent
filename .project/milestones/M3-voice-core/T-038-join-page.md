@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-031, T-035
 - **Branch:** `feat/t-038-join-page`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 livekit-client page; the join key is consumed only on click, never on load; captions from live transcription.

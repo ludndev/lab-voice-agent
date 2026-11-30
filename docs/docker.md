@@ -109,7 +109,7 @@ Le navigateur exige HTTPS pour le microphone et `wss://` pour la signalisation (
 
 ## Mise à jour
 
-Épingles (tag **et** condensat) : `python:3.12.16-slim-bookworm`, `node:22.23.5-bookworm-slim`, `ghcr.io/astral-sh/uv:0.11.32`, `livekit/livekit-server:v1.13.11`. Pour monter de version : vérifier l'existence du tag (API Docker Hub), relever le condensat (`docker buildx imagetools inspect <image:tag>`), modifier les trois `ARG` des Dockerfiles (et le compose pour LiveKit), reconstruire (`make build`) et lancer `make smoke`. Changer un `ARG` invalide le cache. Les dépendances Python/Node suivent `uv.lock` et `pnpm-lock.yaml` (`--frozen`).
+Épingles (tag **et** condensat) : `python:3.12.16-slim-bookworm`, `node:22.23.5-bookworm-slim`, `ghcr.io/astral-sh/uv:0.11.32`, `livekit/livekit-server:v1.13.11`. Pour monter de version : vérifier l'existence du tag (API Docker Hub), relever le condensat (`docker buildx imagetools inspect <image:tag>`), modifier les trois `ARG` des Dockerfiles (et le compose pour LiveKit), reconstruire (`make build`) et lancer `make smoke`. Changer un `ARG` invalide le cache. Les dépendances Python/Node suivent `uv.lock` et `pnpm-lock.yaml` (`--frozen`) ; `admin/pnpm-workspace.yaml` (surcharges `overrides` du lockfile) est copié avec eux dans l'étape `admin`.
 
 ## Test de fumée et CI
 

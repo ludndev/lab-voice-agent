@@ -51,10 +51,11 @@ Vérifiées sur le registre npm le 2026-11-29 ; toutes ont au moins deux semaine
 | vitest | 5.1.0 | 5.1.1 et 5.1.2 ont moins de deux semaines |
 | @types/node | 22.20.5 | aligné sur Node 22 |
 | @types/react, @types/react-dom | 19.3.0 | |
+| livekit-client | 2.24.1 | T-038, page `/join/` (voir [join-page.md](join-page.md)) |
 
 **TypeScript 6.0.3 et non 7.0.2** : `typescript-eslint` (8.x, dont dépend `eslint-config-next`) déclare `typescript <6.1.0`, et la documentation Next indique que TypeScript 7 installé directement comme `typescript` fait échouer le chargement de la configuration ESLint. On reprendra TypeScript 7 quand `typescript-eslint` le supportera.
 
-**ESLint 10** : la documentation Next précise qu'`eslint-config-next` supporte ESLint 9 et 10 (depuis 16.4.0). `pnpm peers check` signale pourtant `eslint-plugin-import`, `eslint-plugin-jsx-a11y` et `eslint-plugin-react` (leurs peers n'incluent pas encore ESLint 10) et `openapi-typescript` (peer `typescript ^5.x`) : simples avertissements, `pnpm lint`, `typecheck` et `gen:api` fonctionnent. `livekit-client` est volontairement absent : T-038 l'ajoutera.
+**ESLint 10** : la documentation Next précise qu'`eslint-config-next` supporte ESLint 9 et 10 (depuis 16.4.0). `pnpm peers check` signale pourtant `eslint-plugin-import`, `eslint-plugin-jsx-a11y` et `eslint-plugin-react` (leurs peers n'incluent pas encore ESLint 10) et `openapi-typescript` (peer `typescript ^5.x`) : simples avertissements, `pnpm lint`, `typecheck` et `gen:api` fonctionnent. `livekit-client` (2.24.1) a été ajouté par T-038 : voir [join-page.md](join-page.md).
 
 ## CSP future
 

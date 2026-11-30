@@ -1,0 +1,3 @@
+overrides:
+  # jose 6.2.18 (transitive, via livekit-client) is under two weeks old: keep the previous release.
+  jose: 6.2.17

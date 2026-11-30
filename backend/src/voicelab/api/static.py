@@ -28,12 +28,15 @@ DEFAULT_DIST_DIR = REPO_ROOT / "admin" / "out"
 
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 REVALIDATE_CACHE = "no-cache"
+REFERRER_POLICY = "no-referrer"
 HASHED_PREFIX = "_next/static/"
 API_PREFIX = "v1"  # an unknown /v1/... path is an API 404 (problem+json), never an HTML page
 
 
 class AdminStaticFiles(StaticFiles):
     """`StaticFiles(html=True)` plus cache headers.
+
+    Every response carries `Referrer-Policy: no-referrer`.
 
     Next.js fingerprints everything under `_next/static/`, so it is cached for a year. Every
     other file (HTML pages, `config.json`, favicon) is always revalidated: the HTML references
@@ -45,6 +48,10 @@ class AdminStaticFiles(StaticFiles):
         if clean == API_PREFIX or clean.startswith(API_PREFIX + "/"):
             raise HTTPException(status_code=404)
         response = await super().get_response(path, scope)
+        # The join link carries a one-shot key in its query string: the page, and the CSS and
+        # scripts it loads, must never send it on in a Referer header (a <meta> tag placed after
+        # the first stylesheet/script tags would be too late).
+        response.headers["Referrer-Policy"] = REFERRER_POLICY
         if response.status_code == 200:
             immutable = clean.startswith(HASHED_PREFIX)
             response.headers["Cache-Control"] = IMMUTABLE_CACHE if immutable else REVALIDATE_CACHE

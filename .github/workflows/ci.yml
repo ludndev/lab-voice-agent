@@ -109,7 +109,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: admin/pnpm-lock.yaml
+          cache-dependency-path: |
+            admin/pnpm-lock.yaml
+            admin/pnpm-workspace.yaml
       - if: steps.present.outputs.present == 'true'
         run: |
           cd admin
