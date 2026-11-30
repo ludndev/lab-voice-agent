@@ -44,7 +44,7 @@ Rapports calculés (luminance relative WCAG) sur le fond de la page :
 
 `src/lib/problem.ts` convertit une réponse `application/problem+json` (`title`, `detail`, `code`) en message français. Le texte du serveur n'est jamais affiché : les messages viennent d'une table fixe indexée par `code` puis par statut HTTP. Seul un `code` ayant la forme d'un identifiant (`[a-z][a-z0-9_]*`) est repris, en texte brut. Les composants rendent ces chaînes comme texte React, jamais comme HTML.
 
-Le bundle contient le nom de l'en-tête `Authorization` (code du client) mais aucune clé ni `localStorage` : `grep -r localStorage admin/out` ne renvoie rien.
+Le bundle contient le nom de l'en-tête `Authorization` (code du client) mais aucune clé. Depuis T-038, `grep -r localStorage admin/out` ne trouve plus qu'un seul fichier : le bloc du SDK `livekit-client` (bibliothèque `loglevel`, qui lit le niveau de journalisation et ne l'écrit que si le code appelle `setLogLevel`, ce que la page `/join/` ne fait pas ; détail dans [join-page.md](join-page.md)). Le code de l'application, lui, n'écrit jamais dans `localStorage`.
 
 ## Tests
 

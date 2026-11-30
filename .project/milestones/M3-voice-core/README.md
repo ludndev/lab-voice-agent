@@ -13,7 +13,7 @@
 | [T-033](T-033-agent-worker.md) | LiveKit agent worker: AgentSession, tools, greeting, session end | pr | T-031, T-032 | done |
 | [T-034](T-034-transcripts-metrics.md) | Persist transcript turns and per-turn latency metrics | pr | T-033, T-031 | todo |
 | [T-035](T-035-admin-scaffold.md) | Single Next.js scaffold: static export, config.json, API client, lint/typecheck, CI job, StaticFiles mount | pr | T-023 | done |
-| [T-038](T-038-join-page.md) | Production /join page: mic, level meter, mute, hangup, captions | pr | T-031, T-035 | todo |
+| [T-038](T-038-join-page.md) | Production /join page: mic, level meter, mute, hangup, captions | pr | T-031, T-035 | done |
 | [T-037](T-037-dockerfiles-compose-core.md) | Dockerfile.api (with admin build stage), Dockerfile.agent, compose api+agent+livekit, LiveKit webhook wiring | pr | T-005, T-033, T-035 | todo |
 | [T-036](T-036-voice-e2e.md) | 2-minute voice acceptance run (cloud-start) | manual | T-000, T-005, T-033, T-034, T-037, T-038 | todo |
 

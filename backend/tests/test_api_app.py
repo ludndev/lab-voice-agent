@@ -342,6 +342,14 @@ async def test_cors_allows_only_configured_origins(tmp_path: Path) -> None:
     assert "access-control-allow-origin" not in denied.headers
 
 
+async def test_cors_exposes_retry_after_to_a_cross_origin_join_page(tmp_path: Path) -> None:
+    app = create_app(make_settings(tmp_path, cors_origins=[ORIGIN]))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        response = await c.get("/healthz", headers={"Origin": ORIGIN})
+    assert response.headers["access-control-expose-headers"] == "Retry-After"
+
+
 async def test_no_cors_middleware_when_origins_empty(tmp_path: Path) -> None:
     app = create_app(make_settings(tmp_path))
     transport = httpx.ASGITransport(app=app)

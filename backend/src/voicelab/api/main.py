@@ -48,6 +48,8 @@ API_DESCRIPTION = (
 )
 CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type"]
+# Readable by a page served from another origin (the join page shows the wait after a 429).
+CORS_EXPOSED_HEADERS = ["Retry-After"]
 SWEEP_TIMEOUT_S = 30.0
 
 log = structlog.get_logger("voicelab.api")
@@ -180,6 +182,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_origins=settings.cors_origins,
             allow_methods=CORS_METHODS,
             allow_headers=CORS_HEADERS,
+            expose_headers=CORS_EXPOSED_HEADERS,
             allow_credentials=False,  # Bearer header, no cookies
         )
 
