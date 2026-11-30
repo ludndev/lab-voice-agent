@@ -372,6 +372,10 @@ async function scenarioHappyPath(browser) {
   check("A23 join bundle has no admin key code path (no 'voicelab.adminKey' storage key, no admin login text)", jsTexts.length > 0 && adminHits.length === 0, adminHits.join(","));
   check("A24 the SDK is served from the same origin (no third-party request)", rec.requests.every((r) => { const h = new URL(r.url).hostname; return h === "localhost" || h === "127.0.0.1"; }));
 
+  const headerLeaks = rec.requests.slice(1).filter((r) => JSON.stringify(r.headers).includes(call.key)).map((r) => `${r.method} ${new URL(r.url).pathname}`);
+  check("A24b the key is in NO request header (Referer included) of any asset, chunk or API request", headerLeaks.length === 0, headerLeaks.slice(0, 3).join(", "));
+  const docHeaders = await fetch(`${apiBase}/join/`).then((r) => r.headers.get("referrer-policy"));
+  check("A24c /join/ is served with Referrer-Policy: no-referrer (applies to its CSS and scripts)", docHeaders === "no-referrer", String(docHeaders));
   await btn(page, "Raccrocher").click();
   await heading(page, "Appel terminé").waitFor({ timeout: 10000 });
   check("A25 hangup -> neutral end screen with duration", (await page.getByText("Vous avez raccroché.").count()) === 1 && (await page.getByText(/Durée : /).count()) === 1);

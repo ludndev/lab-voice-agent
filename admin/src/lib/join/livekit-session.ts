@@ -28,12 +28,26 @@ export function loadLivekit(): Promise<Livekit> {
   return sdk;
 }
 
+let sdkQuieted = false;
+
+/**
+ * Keeps the SDK's own console output at warnings. `setDefaultLevel` only sets the in-memory
+ * level; `setLogLevel` would persist the level in `localStorage` (the `loglevel` library), which
+ * this page must never write.
+ */
+function quietSdk(lk: Livekit): void {
+  if (sdkQuieted) return;
+  sdkQuieted = true;
+  for (const name of Object.values(lk.LoggerNames)) lk.getLogger(name).setDefaultLevel("warn");
+}
+
 export async function connectSession(
   credentials: JoinCredentials,
   mic: MediaStreamTrack,
   events: SessionEvents,
 ): Promise<SessionHandle> {
   const lk = await loadLivekit();
+  quietSdk(lk);
 
   // The numbers in disconnect.ts must stay equal to the SDK enum.
   const sameNumbers: boolean =

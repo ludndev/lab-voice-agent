@@ -326,6 +326,59 @@ describe("JoinController", () => {
     expect(c.getState().phase).toBe("connected");
   });
 
+  it("dispose while the microphone prompt is open: the key is never sent and the microphone is released", async () => {
+    let allow: (track: MediaStreamTrack) => void = () => undefined;
+    const h = harness({ requestMic: () => new Promise<MediaStreamTrack>((resolve) => (allow = resolve)) });
+    const c = new JoinController(h.deps);
+    c.init(PARAMS);
+    const started = c.start();
+    await Promise.resolve();
+    c.dispose();
+    allow(h.mic as unknown as MediaStreamTrack); // the user answers the prompt after the page was left
+    await started;
+    expect(h.calls).not.toContain("exchange");
+    expect(h.calls).not.toContain("connect");
+    expect(h.mic.stop).toHaveBeenCalled();
+  });
+
+  it("cancel during the microphone prompt returns to ready with the key intact", async () => {
+    let allow: (track: MediaStreamTrack) => void = () => undefined;
+    const h = harness({ requestMic: () => new Promise<MediaStreamTrack>((resolve) => (allow = resolve)) });
+    const c = new JoinController(h.deps);
+    c.init(PARAMS);
+    const started = c.start();
+    await Promise.resolve();
+    c.cancel();
+    expect(c.getState().phase).toBe("ready");
+    allow(h.mic as unknown as MediaStreamTrack);
+    await started;
+    expect(h.mic.stop).toHaveBeenCalled();
+    expect(h.calls).not.toContain("exchange");
+    expect(h.calls).not.toContain("release");
+    const second = c.start(); // a new click still works with the same key
+    await Promise.resolve();
+    allow(h.mic as unknown as MediaStreamTrack);
+    await second;
+    expect(h.calls).toContain("exchange");
+    expect(c.getState().phase).toBe("connected");
+  });
+
+  it("cancel while connecting closes the late session and ends the call", async () => {
+    let finish: () => void = () => undefined;
+    const h = harness({ connect: () => new Promise<void>((resolve) => (finish = resolve)) });
+    const c = new JoinController(h.deps);
+    c.init(PARAMS);
+    const started = c.start();
+    await vi.waitFor(() => expect(c.getState().phase).toBe("connecting"));
+    c.cancel();
+    expect(c.getState().phase).toBe("ended");
+    finish();
+    await started;
+    expect(h.session.disconnect).toHaveBeenCalled();
+    expect(c.getState().phase).toBe("ended");
+    expect(h.calls).not.toContain("meter");
+  });
+
   it("sends nothing to the level listeners after teardown except a zero", async () => {
     const h = harness();
     const c = new JoinController(h.deps);

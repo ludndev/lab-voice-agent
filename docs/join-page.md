@@ -5,7 +5,7 @@ La page `/join/` est servie par l'export statique de l'admin (`admin/out/join/in
 ## Parcours
 
 1. L'API crée l'appel et renvoie `join_url` = `<PUBLIC_BASE_URL>/join/?id=<id>&k=<clé>` (la clé n'apparaît que dans cette réponse).
-2. Au chargement, la page lit `id` et `k` (requête, ou fragment `#id=...&k=...`), **garde la clé en mémoire seulement** et la retire aussitôt de la barre d'adresse (`history.replaceState`, même entrée d'historique). `<meta name="referrer" content="no-referrer">` empêche toute fuite par `Referer`. Rien n'est consommé : ni requête vers `/join`, ni micro, ni connexion.
+2. Au chargement, la page lit `id` et `k` (requête, ou fragment `#id=...&k=...`), **garde la clé en mémoire seulement** et la retire aussitôt de la barre d'adresse (`history.replaceState`, même entrée d'historique). La politique `Referrer-Policy: no-referrer` est envoyée **en en-tête HTTP** par l'API sur toutes les réponses statiques (voir « Fuites de la clé »), la balise `<meta name="referrer">` n'étant qu'un complément. Rien n'est consommé : ni requête vers `/join`, ni micro, ni connexion.
 3. Au clic sur « Rejoindre » (seul endroit où la clé est utilisée) :
    1. création et reprise (`resume()`) d'un `AudioContext`, de façon **synchrone** dans le gestionnaire de clic ;
    2. demande du **microphone en premier** (`getUserMedia`) : un refus ne brûle pas la clé ;
@@ -33,6 +33,7 @@ La clé est à usage unique. Si on l'échangeait d'abord, un micro refusé (ou a
 idle -> ready -> requesting-mic -> exchanging -> connecting -> connected -> ended
           \-> error (lien incomplet, contexte non sécurisé, navigateur non pris en charge)
 requesting-mic | exchanging | connecting -> error
+requesting-mic -> ready (« Annuler » : la clé n'a pas été envoyée) ; exchanging | connecting -> ended (« Annuler » : la clé a peut-être été consommée)
 connected -> ended (raccrocher, salle supprimée par l'agent, participant retiré) | error (autre onglet, connexion perdue)
 ```
 
@@ -97,12 +98,20 @@ Les sous-titres viennent des flux texte du sujet `lk.transcription`, publiés pa
 - Pas de requête tierce : le SDK est empaqueté (un fichier de `_next/static/chunks/`), le test vérifie que toutes les requêtes vont vers `localhost` / `127.0.0.1`.
 - `Cache-Control: no-cache` sur `/join/` (montage statique de l'API) ; `_next/static/` est immuable.
 - La requête d'échange : pas d'`Authorization`, pas de cookie, pas de `Referer`, la clé seulement dans le corps JSON.
+- `Referrer-Policy: no-referrer` en **en-tête** sur toutes les réponses du montage statique (`static.py`, test dédié) : la balise `<meta name="referrer">` de Next est placée *après* les balises de feuille de style et de scripts dans le `<head>`, donc trop tard pour les requêtes de CSS et de JS, qui portaient `Referer: .../join/?id=...&k=<clé>` (journaux d'accès d'un proxy compris). L'en-tête s'applique à tout le document. Le test de bout en bout vérifie qu'aucun en-tête d'aucune requête (`Referer` compris) ne contient la clé.
 - Politique `Content-Security-Policy` : voir la note de [admin-scaffold.md](admin-scaffold.md) (scripts en ligne de Next, `script-src 'self'` seul casserait la page). Une CSP future devra aussi autoriser `connect-src` vers `livekit_url` (`wss:`) et vers l'API, et `media-src blob:`.
 - Côté API (changement minimal de ce ticket) : `Access-Control-Expose-Headers: Retry-After`, pour que la page servie depuis une autre origine lise l'attente d'un 429.
 
+## Fuites de la clé : ce qui reste, et la suite
+
+- **Ligne de requête des journaux** : avec le lien sous forme de requête (`/join/?id=...&k=...`, tel que l'API le fabrique), la clé figure dans la ligne `GET /join/?id=...&k=...` des journaux d'accès du serveur, du proxy (Traefik) et de tout équipement intermédiaire. Elle est à usage unique et expire en 5 minutes, ce qui limite le risque, mais ne l'annule pas. **Suite à faire** : faire émettre par l'API un `join_url` avec la clé dans le **fragment** (`/join/?id=...#k=...`) ; un fragment n'est jamais envoyé au serveur, et la page le lit déjà (`parseJoinParams`). Non fait ici : cela change le contrat de `join_url` (calls-api.md, cartes Slack, tests).
+- **Historique des performances du navigateur** : `performance.getEntries()` (entrée de navigation) conserve l'URL d'origine avec la clé pendant toute la vie de la page, malgré `replaceState`. Seul un script de la même origine peut le lire ; la page n'en charge aucun d'extérieur. Information, pas de correctif.
+- **Le lien d'origine reste dans Slack** : la barre d'adresse est nettoyée, donc « ouvrir dans le navigateur » depuis la vue intégrée donne une page `/join/` sans clé (« lien incomplet »). Les messages de navigateur non pris en charge et de micro refusé disent de rouvrir le lien du message d'origine dans Safari ou Chrome.
+- **Journal du SDK** : `livekit-client` est ramené au niveau « warn » par `getLogger(nom).setDefaultLevel('warn')` pour chaque journal nommé. `setLogLevel` n'est pas utilisé : il écrit le niveau dans `localStorage` (bibliothèque `loglevel`).
+
 ## Versions
 
-`livekit-client` **2.24.1** (publiée le 2026-11-14, plus de deux semaines avant le choix ; 2.25.0 date du 2026-11-20, donc trop récente), épinglée exactement dans `admin/package.json` et `admin/pnpm-lock.yaml`. Compatible avec le serveur épinglé v1.13.11 : le test de bout en bout se connecte à un vrai `livekit-server` v1.13.11 (protocole client 18). La version 2.23.0 du spike chargeait le SDK depuis un CDN avec SRI ; ici il est empaqueté, donc sans SRI ni requête tierce.
+`livekit-client` **2.24.1** (publiée le 2026-11-14, plus de deux semaines avant le choix ; 2.25.0 date du 2026-11-20, donc trop récente), épinglée exactement dans `admin/package.json` et `admin/pnpm-lock.yaml`. Compatible avec le serveur épinglé v1.13.11 : le test de bout en bout se connecte à un vrai `livekit-server` v1.13.11 (protocole client 18). Dépendance transitive `jose` : la 6.2.18 (2026-11-18) a moins de deux semaines, elle est ramenée à **6.2.17** par `overrides` dans `admin/pnpm-workspace.yaml` (pnpm 12 ne lit plus `pnpm.overrides` de `package.json`), lockfile régénéré. La version 2.23.0 du spike chargeait le SDK depuis un CDN avec SRI ; ici il est empaqueté, donc sans SRI ni requête tierce.
 
 ## Test de bout en bout (hors CI)
 
@@ -115,9 +124,9 @@ LIVEKIT_SERVER_BIN=/chemin/livekit-server node scripts/e2e_join_page.mjs --with-
 # options : --only=AE (certains scénarios), PLAYWRIGHT_MODULE, BACKEND_PYTHON, E2E_DIR
 ```
 
-Résultat de la dernière exécution : **62 vérifications sur 62** (agent réel, Chromium headless, livekit-server v1.13.11). Scénarios :
+Résultat de la dernière exécution : **64 vérifications sur 64** (agent réel, Chromium headless, livekit-server v1.13.11). Scénarios :
 
-- **A. Parcours complet** à 320 px : la clé disparaît de la barre d'adresse après le chargement ; aucune requête vers `/join` avant le clic (2 s d'attente) ; appel encore `ringing` ; au clic, un seul échange sans `Authorization` ni `Referer`, clé seulement dans le corps ; l'appel devient `active` (webhook) ; l'accueil parlé de l'agent atteint le navigateur (énergie audio entrante mesurée par `getStats`) et ses sous-titres s'affichent ; l'audio du micro part ; le vumètre bouge ; couper le micro ramène le vumètre à zéro, le réactiver le rétablit ; second onglet avec le même lien : message 410 exact, le premier onglet continue ; recharger une page nettoyée : « lien incomplet » ; « Raccrocher » : écran « Appel terminé » avec durée, boucle `requestAnimationFrame` arrêtée, appel `completed` avec `duration_s` ; ni clé ni token dans la console, le DOM ou les URLs ; stockage vide ; pas de requête tierce ; pas de code admin dans les fichiers chargés.
+- **A. Parcours complet** à 320 px : la clé disparaît de la barre d'adresse après le chargement ; aucune requête vers `/join` avant le clic (2 s d'attente) ; appel encore `ringing` ; au clic, un seul échange sans `Authorization` ni `Referer`, clé seulement dans le corps ; l'appel devient `active` (webhook) ; l'accueil parlé de l'agent atteint le navigateur (énergie audio entrante mesurée par `getStats`) et ses sous-titres s'affichent ; l'audio du micro part ; le vumètre bouge ; couper le micro ramène le vumètre à zéro, le réactiver le rétablit ; second onglet avec le même lien : message 410 exact, le premier onglet continue ; recharger une page nettoyée : « lien incomplet » ; « Raccrocher » : écran « Appel terminé » avec durée, boucle `requestAnimationFrame` arrêtée, appel `completed` avec `duration_s` ; ni clé ni token dans la console, le DOM ou les URLs, et la clé dans aucun en-tête (`Referer` compris) d'aucune requête ; stockage vide ; pas de requête tierce ; pas de code admin dans les fichiers chargés.
 - **B. Micro refusé** : message dédié, aucune requête vers `/join`, appel toujours `ringing` ; après autorisation, « Réessayer » se connecte avec la même clé (un seul échange). Chromium sans interface ne peut pas afficher d'invite (`getUserMedia` répond `NotSupportedError`) : le refus est donc **injecté** au niveau de l'API (`NotAllowedError`, exactement l'erreur d'un refus utilisateur). Le comportement d'une vraie invite reste à voir sur un téléphone.
 - **C. Clé expirée** (ligne `join_key.expires_at` passée dans la base), **mauvaise clé**, **lien sans paramètres** : même message 410, ou « lien incomplet ».
 - **D. 429** : 30 échecs sur le même appel puis la page avec une clé fausse : « Patientez N s » ; une clé **valide** passe encore (comportement documenté de l'API).

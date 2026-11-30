@@ -6,13 +6,20 @@ import type { Caption } from "@/lib/join/captions";
 /** Live captions. Text only (React escapes it); not announced: the audio carries the same words. */
 export function CaptionsView({ captions }: { captions: readonly Caption[] }) {
   const box = useRef<HTMLDivElement>(null);
+  // Follow the conversation, unless the person scrolled up to read: then stay where they are.
+  const pinned = useRef(true);
   useEffect(() => {
     const el = box.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && pinned.current) el.scrollTop = el.scrollHeight;
   }, [captions]);
+  const onScroll = () => {
+    const el = box.current;
+    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
   return (
     <div
       ref={box}
+      onScroll={onScroll}
       role="log"
       aria-live="off"
       aria-label="Sous-titres de l'appel"

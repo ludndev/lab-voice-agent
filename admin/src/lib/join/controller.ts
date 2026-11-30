@@ -215,7 +215,7 @@ export class JoinController {
       });
       this.set({ phase: "connected" });
     } finally {
-      this.busy = false;
+      if (epoch === this.epoch) this.busy = false;
     }
   }
 
@@ -237,6 +237,25 @@ export class JoinController {
     } catch {
       // Still blocked: the button stays.
     }
+  }
+
+  /**
+   * « Annuler » while the page is still connecting. Before the key is sent (microphone prompt
+   * open) the page returns to `ready` with the key intact; later the key may already be spent,
+   * so the call is closed. Whatever the attempt still resolves is ignored and released.
+   */
+  cancel(): void {
+    const phase = this.state.phase;
+    if (phase !== "requesting-mic" && phase !== "exchanging" && phase !== "connecting") return;
+    this.epoch += 1;
+    this.busy = false;
+    this.teardown();
+    if (phase === "requesting-mic") {
+      this.set({ phase: "ready" });
+      return;
+    }
+    this.credentials = undefined;
+    this.set({ phase: "ended", end: { kind: "hangup", message: endMessage("hangup") }, reconnecting: false });
   }
 
   async hangUp(): Promise<void> {

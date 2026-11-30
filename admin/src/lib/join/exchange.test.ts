@@ -38,6 +38,9 @@ describe("exchangeJoinKey", () => {
     expect(request?.url).toBe("https://api.example.org/v1/calls/01HZX/join");
     expect(request?.url).not.toContain("s3cret-key");
     expect(request?.headers.has("authorization")).toBe(false);
+    expect(request?.credentials).toBe("omit");
+    expect(request?.referrerPolicy).toBe("no-referrer");
+    expect(request?.cache).toBe("no-store");
     expect(await request?.json()).toEqual({ key: "s3cret-key" });
   });
 

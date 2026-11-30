@@ -152,6 +152,13 @@ async def test_cache_headers(client: httpx.AsyncClient) -> None:
     assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
+async def test_static_responses_never_send_the_referrer(client: httpx.AsyncClient) -> None:
+    # The join link holds a one-shot key in its query: sub-requests must not carry it on.
+    for path in ("/admin/", "/config.json", "/_next/static/chunks/app.js", "/no-such-page/"):
+        response = await client.get(path)
+        assert response.headers["referrer-policy"] == "no-referrer", path
+
+
 def test_mount_is_the_last_route(app: FastAPI) -> None:
     assert getattr(app.routes[-1], "name", "") == "admin"
 

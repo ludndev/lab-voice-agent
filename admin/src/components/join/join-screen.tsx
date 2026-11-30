@@ -58,8 +58,8 @@ export function JoinScreen() {
       </p>
 
       {busy && (
-        <button type="button" className={PRIMARY} disabled>
-          Connexion…
+        <button type="button" className={SECONDARY} onClick={() => controller.cancel()}>
+          Annuler
         </button>
       )}
 

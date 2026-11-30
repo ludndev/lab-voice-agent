@@ -30,8 +30,8 @@ export const GONE_MESSAGE = "Ce lien d'appel a expiré ou a déjà été utilis�
 const FAILURES = new Map<FailureKind, string>([
   ["invalid_link", "Ce lien d'appel est incomplet. Ouvrez le lien tel qu'il vous a été envoyé, ou demandez un nouvel appel."],
   ["insecure_context", "HTTPS requis : le navigateur n'autorise le microphone que sur une page sécurisée. Ouvrez le lien en https://."],
-  ["unsupported_browser", "Ce navigateur ne peut pas passer un appel vocal. Essayez Chrome, Firefox, Edge ou Safari à jour."],
-  ["mic_denied", "L'accès au microphone est refusé. Autorisez-le pour ce site dans les réglages du navigateur, puis touchez « Réessayer » : le lien n'a pas été utilisé."],
+  ["unsupported_browser", "Ce navigateur ne peut pas passer un appel vocal. Essayez Safari, Chrome, Firefox ou Edge à jour. Rouvrez le lien d'origine reçu dans Slack (depuis le message, pas depuis cette page) : l'adresse de cette page ne contient plus la clé."],
+  ["mic_denied", "L'accès au microphone est refusé. Autorisez-le pour ce site dans les réglages du navigateur, puis touchez « Réessayer » : le lien n'a pas été utilisé. Si la page est ouverte dans l'application Slack, rouvrez le lien d'origine du message dans Safari ou Chrome."],
   ["mic_not_found", "Aucun microphone n'a été trouvé. Branchez-en un, puis touchez « Réessayer » : le lien n'a pas été utilisé."],
   ["mic_in_use", "Le microphone est utilisé par une autre application. Fermez-la, puis touchez « Réessayer » : le lien n'a pas été utilisé."],
   ["mic_error", "Le microphone n'a pas pu être activé. Touchez « Réessayer » : le lien n'a pas été utilisé."],
