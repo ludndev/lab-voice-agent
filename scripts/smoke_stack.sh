@@ -1,25 +1,53 @@
 #!/usr/bin/env bash
-# Smoke test of the compose stack (make smoke): start, check, always stop the stack.
-# Needs a running Docker daemon and a .env file. COMPOSE overrides the compose command.
+# Isolated smoke test of the compose stack (make smoke).
+#
+# It never touches a running stack: own compose project (voicelab-smoke, so its own containers,
+# network and volume), own environment file (built from .env.example, not from the user's .env
+# or shell variables) and free random host ports. Whatever happens (failure, Ctrl-C), it removes
+# ONLY its own project, volume included.
+#
+# SMOKE_UP_FLAGS="--no-build" reuses images that are already built (CI builds them first).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-COMPOSE="${COMPOSE:-docker compose -f deploy/docker-compose.yml --env-file .env}"
-[ -f .env ] || { echo "ERROR: .env is missing (run 'make env')" >&2; exit 1; }
-ADDR="${API_PUBLISH_ADDR:-127.0.0.1}"
-PORT="${API_PUBLISH_PORT:-8000}"
-API="http://${ADDR}:${PORT}"
+
+PROJECT=voicelab-smoke
+ENV_FILE=$(mktemp)
+
+# The user's shell must not leak into the interpolation of the compose file: drop every variable
+# the example defines (compose gives the process environment priority over --env-file).
+while read -r name; do unset "$name"; done < <(grep -oE '^#?[[:space:]]*[A-Z][A-Z0-9_]*=' .env.example | tr -d '# =')
+unset DOCKER_DATABASE_URL
+
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+API_PORT=$(free_port)
+SIGNAL_PORT=$(free_port)
+TCP_PORT=$(free_port)
+UDP_PORT=$(free_port)
+{
+  grep -vE '^(API_PUBLISH_|LIVEKIT_HOST_PORT_|TRUSTED_PROXY_IPS|DOCKER_DATABASE_URL)' .env.example | grep -E '^[A-Z]'
+  echo "API_PUBLISH_ADDR=127.0.0.1"
+  echo "API_PUBLISH_PORT=$API_PORT"
+  echo "LIVEKIT_HOST_PORT_SIGNAL=$SIGNAL_PORT"
+  echo "LIVEKIT_HOST_PORT_TCP=$TCP_PORT"
+  echo "LIVEKIT_HOST_PORT_UDP=$UDP_PORT"
+} >"$ENV_FILE"
+
+compose() { docker compose -p "$PROJECT" -f deploy/docker-compose.yml --env-file "$ENV_FILE" "$@"; }
 
 finish() {
   status=$?
-  if [ "$status" -ne 0 ]; then $COMPOSE logs --no-color --tail=60 || true; fi
-  $COMPOSE down --timeout 30 || true
+  trap - EXIT INT TERM
+  if [ "$status" -ne 0 ]; then compose logs --no-color --tail=60 || true; fi
+  compose down --volumes --timeout 30 || true
+  rm -f "$ENV_FILE"
   exit "$status"
 }
 trap finish EXIT
+trap 'exit 130' INT TERM
 
-# SMOKE_UP_FLAGS="--no-build" reuses images already built (offline or CI with pre-built images).
+API="http://127.0.0.1:${API_PORT}"
 # shellcheck disable=SC2086 # the flags are meant to be split
-$COMPOSE up -d ${SMOKE_UP_FLAGS:---build} --wait --wait-timeout 600
+compose up -d ${SMOKE_UP_FLAGS:---build} --wait --wait-timeout 600
 
 check() { # check <label> <url> [expected body fragment]
   body=$(curl -fsS --noproxy '*' --max-time 10 "$2") || { echo "FAIL $1 ($2)"; return 1; }
@@ -30,11 +58,11 @@ check "api /healthz" "$API/healthz" '"ok"'
 check "api /readyz (database and livekit)" "$API/readyz" '"ready"'
 check "api /admin/ (static admin)" "$API/admin/" '<'
 check "api /join/ (static join page)" "$API/join/" '<'
-check "livekit health" "http://127.0.0.1:7880/"
-if $COMPOSE logs --no-color agent | grep -q 'registered worker'; then
+check "livekit health" "http://127.0.0.1:${SIGNAL_PORT}/"
+if compose logs --no-color agent | grep -q 'registered worker'; then
   echo "ok   agent registered with livekit"
 else
   echo "FAIL agent did not log 'registered worker'"
   exit 1
 fi
-echo "smoke test passed"
+echo "smoke test passed (project $PROJECT, removed on exit)"

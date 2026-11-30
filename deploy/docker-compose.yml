@@ -55,17 +55,23 @@ services:
       # Signalling and the room API stay on localhost: the dev API secret is public in the repo.
       # Docker-published ports bypass ufw, so never publish 7880 on all interfaces.
       # A tunnel or reverse proxy on the same host reaches it locally.
-      - "127.0.0.1:7880:7880"   # signalling (HTTP/WebSocket)
-      - "7881:7881"          # RTC over TCP (fallback)
-      - "7882:7882/udp"      # RTC over UDP (single mux port)
+      # Host ports can be changed with LIVEKIT_HOST_PORT_* (used by `make smoke` to avoid
+      # clashing with a running stack); the container ports and livekit.yaml stay fixed.
+      - "127.0.0.1:${LIVEKIT_HOST_PORT_SIGNAL:-7880}:7880"   # signalling (HTTP/WebSocket)
+      - "${LIVEKIT_HOST_PORT_TCP:-7881}:7881"          # RTC over TCP (fallback)
+      - "${LIVEKIT_HOST_PORT_UDP:-7882}:7882/udp"      # RTC over UDP (single mux port)
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
       interval: 10s
       timeout: 3s
       retries: 5
       start_period: 5s
+    read_only: true
+    tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 1g
     init: true
     logging: *logging
     networks: [voicelab]

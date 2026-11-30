@@ -1,0 +1,12 @@
+# Override for HOST MODE: only the LiveKit server runs in Docker (`make livekit-dev`), the api
+# and the agent run on the host (`make dev`). LiveKit then posts its webhooks to the api on the
+# host instead of the (absent) `api` service. Documentation: docs/docker.md.
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.host.yml --env-file .env up -d --wait livekit
+services:
+  livekit:
+    command: ["--config", "/etc/livekit.host.yaml"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./livekit.host.yaml:/etc/livekit.host.yaml:ro

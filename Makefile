@@ -2,6 +2,8 @@
 .DEFAULT_GOAL := help
 SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/docker-compose.yml --env-file .env
+# Host mode (make livekit-dev + make dev): LiveKit posts its webhooks to the api on the host.
+COMPOSE_HOST := $(COMPOSE) -f deploy/docker-compose.host.yml
 COMPOSE_LOCAL := $(COMPOSE) -f deploy/docker-compose.local-models.yml --profile local-models
 UV := uv --directory backend run
 # LiveKit server used by `make dev-agent` (the .env value is the Docker service name).
@@ -96,12 +98,12 @@ build-admin: ## Build the static admin export (admin/out), served by the API on 
 	cd admin && pnpm build
 
 ##@ Docker
-.PHONY: livekit-dev build up down logs ps smoke up-local down-local pull-models check-env
+.PHONY: livekit-dev build up down logs ps smoke check-images up-local down-local pull-models check-env
 check-env:
 	@test -f .env || { echo "ERROR: .env is missing. Run 'make env', then fill in the secrets (see docs/docker.md)."; exit 1; }
 
-livekit-dev: check-env ## Start only the LiveKit server (docker compose)
-	$(COMPOSE) up -d --wait livekit
+livekit-dev: check-env ## Start only LiveKit for host mode (make dev): webhooks go to the api on the host
+	$(COMPOSE_HOST) up -d --wait livekit
 
 build: check-env ## Build the api and agent images (the agent image downloads about 460 MB of models)
 	$(COMPOSE) build api agent
@@ -118,8 +120,12 @@ logs: check-env ## Tail logs of all services
 ps: check-env ## Show service status
 	$(COMPOSE) ps
 
-smoke: ## Start the stack, check api /healthz and /readyz, livekit and the agent registration, then stop it
-	COMPOSE="$(COMPOSE)" bash scripts/smoke_stack.sh
+smoke: ## Isolated check of the stack (own project, ports and volume): healthz, readyz, livekit, agent; then removes it
+	bash scripts/smoke_stack.sh
+
+check-images: ## Check the built images (non-root, no secrets, health) and the build context exclusions
+	bash scripts/check_context.sh
+	bash scripts/check_images.sh
 
 up-local: check-env ## Start with lightweight local models (Ollama, STT, TTS; compose file added by T-060)
 	$(COMPOSE_LOCAL) up -d

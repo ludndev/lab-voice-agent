@@ -39,8 +39,9 @@ room:
 # `api_key` is the NAME of the key used to sign (it must be one of the server keys): it is not
 # set here but through LIVEKIT_WEBHOOK_API_KEY, which the compose file fills from LIVEKIT_API_KEY
 # so the two can never differ. `urls` has no environment variable: the api is reached on the
-# compose network. Route: POST /webhooks/livekit (T-031; until it is merged the api answers 404
-# and LiveKit retries then drops the event).
+# compose network. Route: POST /webhooks/livekit (T-031; until it is merged the api answers 405
+# and LiveKit retries then drops the event). For the host-run api (`make dev`) the url is
+# different: deploy/livekit.host.yaml (kept identical otherwise, a test checks it).
 # Source: https://docs.livekit.io/home/server/webhooks/
 webhook:
   urls:

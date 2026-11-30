@@ -8,7 +8,15 @@ from voicelab.core.config import DEV_LIVEKIT_API_SECRET, Settings, SettingsError
 
 ENV_EXAMPLE = Path(__file__).resolve().parents[2] / ".env.example"
 # Read by deploy/docker-compose.yml only (not application settings).
-COMPOSE_ONLY = {"DOCKER_DATABASE_URL", "API_PUBLISH_ADDR", "API_PUBLISH_PORT", "TRUSTED_PROXY_IPS"}
+COMPOSE_ONLY = {
+    "DOCKER_DATABASE_URL",
+    "API_PUBLISH_ADDR",
+    "API_PUBLISH_PORT",
+    "TRUSTED_PROXY_IPS",
+    "LIVEKIT_HOST_PORT_SIGNAL",
+    "LIVEKIT_HOST_PORT_TCP",
+    "LIVEKIT_HOST_PORT_UDP",
+}
 PROD_OK = {
     "app_env": "prod",
     "public_base_url": "https://voice.example.com",
