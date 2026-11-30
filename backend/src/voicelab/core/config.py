@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Self
 
@@ -107,6 +108,19 @@ class Settings(BaseSettings):
     tts_model: str = ""
     tts_voice: str = ""
     local_llm_model: str = "qwen2.5:1.5b"
+
+    @field_validator("trusted_proxy_ips")
+    @classmethod
+    def _check_trusted_proxy_ips(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                raise ValueError(
+                    "TRUSTED_PROXY_IPS entries must be IP addresses or CIDR networks "
+                    "(for example 10.0.0.0/8 or fd00::/8); '*' and host names are refused"
+                ) from None
+        return value
 
     @field_validator("database_url", mode="before")
     @classmethod

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -26,7 +27,7 @@ from api_harness import (
     webhook_body,
 )
 from voicelab.api.auth import require_admin
-from voicelab.api.ratelimit import FailureBudget, JoinFailureLimits
+from voicelab.api.ratelimit import FailureBudget, JoinFailureLimits, client_key, id_key
 from voicelab.core.models import CallEvent, CallStatus, TranscriptTurn
 
 USER = "web-dev-user"
@@ -554,15 +555,84 @@ async def test_per_call_failure_budget_cannot_block_the_valid_key(
     assert (await join(api_client, other["id"], other_key)).status_code == 200
 
 
-async def test_unknown_call_ids_do_not_create_per_call_buckets(
+FLOOD = 60
+
+
+async def flood_sequence(
+    client: httpx.AsyncClient, call_id: str
+) -> list[tuple[int, str, str | None, str]]:
+    """(status, content-type, retry-after kind, code) for FLOOD failed attempts."""
+    out = []
+    for _ in range(FLOOD):
+        r = await join(client, call_id, "k")
+        retry = r.headers.get("retry-after")
+        out.append(
+            (
+                r.status_code,
+                r.headers["content-type"],
+                "set" if retry else None,
+                r.json()["code"],
+            )
+        )
+    return out
+
+
+async def test_existing_unknown_and_malformed_ids_get_the_same_flood_answers(
     api: Harness, api_client: httpx.AsyncClient
 ) -> None:
-    limits = JoinFailureLimits()
-    api.app.state.join_limits = limits
-    for i in range(5):
-        await join(api_client, f"nope{i}", "k")
-    assert len(limits.call) == 0
-    assert len(limits.ip) == 1
+    """No existence oracle: the 429 switch happens at the same attempt for every id."""
+    api.app.state.join_limits = JoinFailureLimits(per_ip=100_000, per_call=30)
+    _, data, _ = await create(api_client)
+    existing = await flood_sequence(api_client, data["id"])
+    assert [s for s, *_ in existing] == [410] * 30 + [429] * 30
+    ids = [
+        "01JZZZZZZZZZZZZZZZZZZZZZZZ",  # well-formed ULID, unknown
+        "nope",
+        "x" * 3000,  # weird length
+        "%C3%A9%E2%82%AC",  # percent-encoded unicode
+        "a b",
+    ]
+    for call_id in ids:
+        assert await flood_sequence(api_client, call_id) == existing, call_id
+
+
+async def test_per_ip_budget_is_the_same_for_existing_and_unknown_ids(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    api.app.state.join_limits = JoinFailureLimits(per_ip=5, per_call=1000)
+    _, data, _ = await create(api_client)
+    mixed = [data["id"], "nope", data["id"], "nope2", data["id"], "nope", data["id"]]
+    codes = [(await join(api_client, c, "k")).status_code for c in mixed]
+    assert codes == [410] * 5 + [429] * 2
+
+
+def test_client_key_groups_ipv6_by_64_and_bounds_input() -> None:
+    assert client_key("203.0.113.9") == "203.0.113.9"
+    a = client_key("2001:db8:1:2:aaaa:bbbb:cccc:dddd")
+    assert a == client_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert a != client_key("2001:db8:1:3::1")
+    assert client_key(None) == "unknown"
+    assert len(client_key("h" * 500)) <= 64
+    assert len(id_key("x" * 100_000)) == 32
+    assert id_key("a") != id_key("b")
+
+
+def test_failure_budget_work_and_memory_stay_bounded() -> None:
+    now = [0.0]
+    budget = FailureBudget(5, 60.0, clock=lambda: now[0], max_keys=10_000)
+    for i in range(10_000):
+        now[0] += 0.001
+        budget.record(f"k{i}")
+    assert len(budget) == 10_000
+    started = time.perf_counter()
+    for i in range(20_000):  # table full: each new key evicts from the old end only
+        now[0] += 0.001
+        budget.record(f"new{i}")
+    assert len(budget) == 10_000
+    assert time.perf_counter() - started < 3.0  # O(n) eviction would take minutes
+    for _ in range(100_000):  # one address hammering: its bucket never exceeds limit + 1
+        budget.record("one-address")
+    assert len(budget._hits["one-address"]) == 6
 
 
 def test_failure_budget_memory_is_capped_and_expired_buckets_go_first() -> None:

@@ -249,6 +249,7 @@ def webhook_body(
     kind: str = "STANDARD",
     sid: str | None = None,
     disconnect_reason: str | None = None,
+    joined_at_ms: int | None = None,
     **extra: Any,
 ) -> bytes:
     payload: dict[str, Any] = {
@@ -262,6 +263,8 @@ def webhook_body(
         payload["participant"] = {"identity": identity, "kind": kind}
         if sid is not None:
             payload["participant"]["sid"] = sid
+        if joined_at_ms is not None:
+            payload["participant"]["joinedAtMs"] = str(joined_at_ms)
         if disconnect_reason is not None:
             payload["participant"]["disconnectReason"] = disconnect_reason
     return json.dumps(payload).encode()

@@ -334,8 +334,8 @@ async def test_left_for_a_stale_sid_is_ignored_and_a_real_left_completes(
     assert (await post_webhook(api_client, real)).status_code == 200
     await api.settle()
     assert await status(api, call_id) == "completed"
-    events = await api.events(call_id)
-    assert [e.payload["sid"] for e in events if e.type == "participant.joined"] == ["PA_1", "PA_2"]
+    rows = [e for e in await api.events(call_id) if e.type == "participant.session"]
+    assert len(rows) == 1  # one row per call: only the newest session is kept
 
 
 async def test_joined_after_left_ordering(api: Harness, api_client: httpx.AsyncClient) -> None:
@@ -346,6 +346,62 @@ async def test_joined_after_left_ordering(api: Harness, api_client: httpx.AsyncC
     assert await status(api, call_id) == "completed"
     await post_webhook(api_client, webhook_body("participant_joined", room, identity, sid="PA_1"))
     assert await status(api, call_id) == "completed"
+
+
+async def joined(client: httpx.AsyncClient, room: str, identity: str, sid: str, at_ms: int) -> None:
+    raw = webhook_body("participant_joined", room, identity, sid=sid, joined_at_ms=at_ms)
+    assert (await post_webhook(client, raw)).status_code == 200
+
+
+async def left(
+    client: httpx.AsyncClient, room: str, identity: str, sid: str, *, reason: str | None = None
+) -> None:
+    raw = webhook_body("participant_left", room, identity, sid=sid, disconnect_reason=reason)
+    assert (await post_webhook(client, raw)).status_code == 200
+
+
+async def test_redelivered_join_does_not_make_the_old_session_current(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    """joined A, joined B, joined A (redelivery), left B: B is the newest, so its left counts."""
+    call_id, room, identity = await new_call(api, api_client)
+    await joined(api_client, room, identity, "PA_A", 1000)
+    await joined(api_client, room, identity, "PA_B", 2000)
+    await joined(api_client, room, identity, "PA_A", 1000)
+    await left(api_client, room, identity, "PA_A")  # A is stale: ignored
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    await left(api_client, room, identity, "PA_B")
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+
+
+async def test_joined_b_before_joined_a_keeps_b_as_the_newest(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    await joined(api_client, room, identity, "PA_B", 2000)  # arrives first
+    await joined(api_client, room, identity, "PA_A", 1000)  # older, arrives late
+    await left(api_client, room, identity, "PA_A")
+    await api.settle()
+    assert await status(api, call_id) == "active"
+    await left(api_client, room, identity, "PA_B")
+    await api.settle()
+    assert await status(api, call_id) == "completed"
+
+
+async def test_session_bookkeeping_stays_one_row_over_200_reconnects(
+    api: Harness, api_client: httpx.AsyncClient
+) -> None:
+    call_id, room, identity = await new_call(api, api_client)
+    for i in range(200):
+        await joined(api_client, room, identity, f"PA_{i}", 1000 + i)
+    rows = [e for e in await api.events(call_id) if e.type == "participant.session"]
+    assert len(rows) == 1
+    assert rows[0].payload["sid"] == "PA_199"
+    await left(api_client, room, identity, "PA_198")
+    await api.settle()
+    assert await status(api, call_id) == "active"
 
 
 # --------------------------------------------------------------------------- proxy headers

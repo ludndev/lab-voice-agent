@@ -12,7 +12,6 @@ from __future__ import annotations
 import structlog
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 
 from voicelab.api.deps import AppSettings, Clock, SessionFactory
 from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
@@ -111,10 +110,9 @@ async def join_call(
         # The precise reason stays in the logs; never the key, only a bounded call id.
         log.info("join_refused", call_id=call_id[:26], reason=exc.code)
         limits: JoinFailureLimits = request.app.state.join_limits
-        client = request.client.host if request.client else "unknown"
-        async with factory() as session:
-            known = await session.scalar(select(Call.id).where(Call.id == call_id))
-        retry_after = limits.record_failure(client, known)
+        retry_after = limits.record_failure(
+            request.client.host if request.client else None, call_id
+        )
         if retry_after is not None:  # a FAILED attempt over budget: 429 instead of 410
             raise ApiError(
                 429,

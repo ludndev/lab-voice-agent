@@ -21,7 +21,7 @@ from livekit.api import TokenVerifier
 from livekit.protocol.models import DisconnectReason, ParticipantInfo
 from livekit.protocol.webhook import WebhookEvent
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from voicelab.api.deps import AppSettings, Clock, Lifecycle, SessionFactory
 from voicelab.api.errors import ApiError, ErrorCode, ProblemDetail
@@ -37,7 +37,7 @@ WEBHOOK_CONTENT_TYPE = "application/webhook+json"
 _AGENT_KIND = ParticipantInfo.Kind.AGENT
 # The OLD connection of an identity that reconnected: not a hang-up of the call.
 _SUPERSEDED = frozenset({DisconnectReason.DUPLICATE_IDENTITY, DisconnectReason.MIGRATION})
-JOINED_EVENT = "participant.joined"
+SESSION_EVENT = "participant.session"
 
 
 class WebhookAck(BaseModel):
@@ -116,24 +116,60 @@ async def _load_call(factory: SessionFactory, call_id: str, room: str) -> Any:
         ).first()
 
 
-async def _record_sid(factory: SessionFactory, call_id: str, sid: str, at: Any) -> None:
-    """Remember the participant session (`sid`, not a secret) once per distinct value."""
+async def _session_rows(session: Any, call_id: str) -> list[Any]:
+    """The (at most a few) session records of a call. One row is kept per call; a concurrent
+    insert race can leave a second one, which the next write prunes."""
+    rows = await session.execute(
+        select(CallEvent.id, CallEvent.payload)
+        .where(CallEvent.call_id == call_id, CallEvent.type == SESSION_EVENT)
+        .order_by(CallEvent.id.desc())
+        .limit(5)
+    )
+    return list(rows)
+
+
+def _newest(rows: list[Any]) -> tuple[str, int, str] | None:
+    """(sid, joined_ms, row id) of the newest session, by LiveKit's `joined_at`."""
+    best: tuple[str, int, str] | None = None
+    for row in rows:
+        p = row.payload
+        if not isinstance(p, dict) or not isinstance(p.get("sid"), str):
+            continue
+        ms = p.get("joined_ms")
+        ms = ms if isinstance(ms, int) and not isinstance(ms, bool) else 0
+        if best is None or ms > best[1]:
+            best = (p["sid"], ms, row.id)
+    return best
+
+
+def joined_ms(participant: Any, fallback_ms: int) -> int:
+    """When the session joined, from LiveKit (`joined_at_ms`, else `joined_at` seconds); the
+    reception time only when the event carries none."""
+    return participant.joined_at_ms or participant.joined_at * 1000 or fallback_ms
+
+
+async def _record_sid(
+    factory: SessionFactory, call_id: str, sid: str, joined: int, at: Any
+) -> None:
+    """Keep ONLY the newest session (sid + join time) of the call, as a single row. Redelivered
+    or out-of-order `participant_joined` events never move it backwards."""
     if not sid:
         return
     async with factory() as session, session.begin():
-        known = await _joined_sids(session, call_id)
-        if not known or known[0] != sid:
-            session.add(CallEvent(call_id=call_id, type=JOINED_EVENT, payload={"sid": sid}, at=at))
-
-
-async def _joined_sids(session: Any, call_id: str) -> list[str]:
-    """Recorded session ids, newest first."""
-    rows = await session.execute(
-        select(CallEvent.payload)
-        .where(CallEvent.call_id == call_id, CallEvent.type == JOINED_EVENT)
-        .order_by(CallEvent.at.desc(), CallEvent.id.desc())
-    )
-    return [p["sid"] for (p,) in rows if isinstance(p, dict) and isinstance(p.get("sid"), str)]
+        rows = await _session_rows(session, call_id)
+        current = _newest(rows)
+        if current is not None and (current[0] == sid or current[1] >= joined):
+            return
+        payload = {"sid": sid, "joined_ms": joined}
+        if current is None:
+            session.add(CallEvent(call_id=call_id, type=SESSION_EVENT, payload=payload, at=at))
+            return
+        await session.execute(
+            update(CallEvent).where(CallEvent.id == current[2]).values(payload=payload, at=at)
+        )
+        stale = [r.id for r in rows if r.id != current[2]]
+        if stale:
+            await session.execute(delete(CallEvent).where(CallEvent.id.in_(stale)))
 
 
 async def _is_stale_left(factory: SessionFactory, call_id: str, sid: str) -> bool:
@@ -141,8 +177,8 @@ async def _is_stale_left(factory: SessionFactory, call_id: str, sid: str) -> boo
     if not sid:
         return False
     async with factory() as session:
-        sids = await _joined_sids(session, call_id)
-    return bool(sids) and sids[0] != sid
+        current = _newest(await _session_rows(session, call_id))
+    return current is not None and current[0] != sid
 
 
 @router.post(
@@ -232,7 +268,14 @@ async def receive_livekit_webhook(
 
     status = CallStatus(call.status)
     if name == "participant_joined":
-        await _record_sid(factory, call_id, event.participant.sid, clock())
+        now = clock()
+        await _record_sid(
+            factory,
+            call_id,
+            event.participant.sid,
+            joined_ms(event.participant, int(now.timestamp() * 1000)),
+            now,
+        )
         applied = await lifecycle.mark_active(
             call_id, event_type="call.active", payload={"via": "webhook"}
         )
