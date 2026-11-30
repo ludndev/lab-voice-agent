@@ -1,0 +1,52 @@
+# LiveKit server configuration for HOST MODE (make livekit-dev + make dev): identical to
+# livekit.yaml except the webhook url, which targets the api running on the host
+# (host.docker.internal is mapped to the host gateway by deploy/docker-compose.host.yml).
+#
+# LiveKit server configuration (dev). Reference: https://github.com/livekit/livekit/blob/master/config-sample.yaml
+#
+# API key and secret are NOT set here: the compose file passes them to the
+# server through the LIVEKIT_KEYS environment variable, built from
+# LIVEKIT_API_KEY and LIVEKIT_API_SECRET in .env (and the webhook signing key name through
+# LIVEKIT_WEBHOOK_API_KEY).
+
+port: 7880
+log_level: info
+
+rtc:
+  # TCP fallback used when UDP is blocked (VPN, corporate firewall).
+  tcp_port: 7881
+  # Single UDP port for all media (instead of the 50000-60000 range): simpler to
+  # publish with Docker and to open in a firewall. Makes port_range_* unused.
+  udp_port: 7882
+  # false for local dev: the advertised address is set with NODE_IP (compose).
+  # Set to true on a cloud host whose public IP is not bound to the machine.
+  use_external_ip: false
+
+# Rooms are created explicitly by the API (create_room before the agent dispatch and the
+# join token): never on first join. For a manual test, create the room first
+# (`lk room create <name>`). Key: room.auto_create (LiveKit config-sample.yaml, v1.13.11).
+room:
+  auto_create: false
+
+# TURN over TLS (needed on some mobile and corporate networks). Disabled in dev:
+# it needs its own domain and certificate, see docs/runbook.md.
+# turn:
+#   enabled: true
+#   domain: turn.example.com
+#   tls_port: 443          # 443 when there is no load balancer in front
+#   cert_file: /certs/turn.crt
+#   key_file: /certs/turn.key
+#   udp_port: 3478
+
+# Webhooks: room and participant events are POSTed to the api (signed JWT, content type
+# application/webhook+json); the api verifies the signature with LIVEKIT_API_KEY/SECRET.
+# `api_key` is the NAME of the key used to sign (it must be one of the server keys): it is not
+# set here but through LIVEKIT_WEBHOOK_API_KEY, which the compose file fills from LIVEKIT_API_KEY
+# so the two can never differ. `urls` has no environment variable: the api is reached on the
+# compose network. Route: POST /webhooks/livekit (T-031; until it is merged the api answers 405
+# and LiveKit retries then drops the event). For the host-run api (`make dev`) the url is
+# different: deploy/livekit.host.yaml (kept identical otherwise, a test checks it).
+# Source: https://docs.livekit.io/home/server/webhooks/
+webhook:
+  urls:
+    - http://host.docker.internal:8000/webhooks/livekit

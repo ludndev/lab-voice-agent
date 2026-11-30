@@ -9,6 +9,7 @@ access log, which prints query strings (possible tokens).
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import re
 import time
@@ -201,6 +202,18 @@ def _int_env(name: str, default: int) -> int:
         raise SystemExit(f"{name} must be an integer port number") from None
 
 
+def _normalise_proxy(entry: str) -> str:
+    """`172.18.0.1/16` -> `172.18.0.0/16`; a single address stays as is.
+
+    The settings validator accepts CIDRs with host bits (`strict=False`) but uvicorn parses its
+    allow-list strictly and would silently never trust such an entry.
+    """
+    network = ipaddress.ip_network(entry.strip(), strict=False)
+    if network.num_addresses == 1:
+        return str(network.network_address)
+    return str(network)
+
+
 def proxy_options(settings: Settings) -> dict[str, Any]:
     """uvicorn forwarded-header options: trust X-Forwarded-* only from `TRUSTED_PROXY_IPS`.
 
@@ -210,7 +223,10 @@ def proxy_options(settings: Settings) -> dict[str, Any]:
     trusted = settings.trusted_proxy_ips
     if not trusted:
         return {"proxy_headers": False}
-    return {"proxy_headers": True, "forwarded_allow_ips": ",".join(trusted)}
+    return {
+        "proxy_headers": True,
+        "forwarded_allow_ips": ",".join(_normalise_proxy(e) for e in trusted),
+    }
 
 
 def run() -> None:

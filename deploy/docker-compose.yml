@@ -1,15 +1,51 @@
-# Compose file for the lab-voice-agent stack. For now: the LiveKit server only
-# (T-005). The api and agent services are added in T-037.
-# Usage: make livekit-dev   (variables come from .env)
+# Compose file of the lab-voice-agent stack: livekit (WebRTC server), api (FastAPI + admin and
+# join pages) and agent (LiveKit worker). Documentation: docs/docker.md.
+#
+#   make env && make up       (variables come from .env, never from this file)
+#
+# Secrets are never written here: they are interpolated from .env. The containers do NOT read
+# .env themselves (no env_file): only the variables listed below reach them, and none of the
+# HTTP(S)_PROXY variables (the agent worker would also use them for its LiveKit connection).
+
+name: voicelab
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Variables shared by api and agent. LIVEKIT_URL is the INTERNAL address (compose network);
+# the browser address is LIVEKIT_PUBLIC_URL (api only).
+x-common-env: &common-env
+  APP_ENV: ${APP_ENV:-dev}
+  LIVEKIT_URL: ws://livekit:7880
+  LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}
+  LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}
+  # SQLite on the shared named volume /data (WAL: local volume, one host only). For Postgres set
+  # DOCKER_DATABASE_URL=postgresql+asyncpg://... in .env (see docs/docker.md).
+  DATABASE_URL: ${DOCKER_DATABASE_URL:-sqlite+aiosqlite:////data/voicelab.db}
+  LLM_BASE_URL: ${LLM_BASE_URL:-}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_MODEL: ${LLM_MODEL:-}
+  STT_BASE_URL: ${STT_BASE_URL:-}
+  STT_API_KEY: ${STT_API_KEY:-}
+  STT_MODEL: ${STT_MODEL:-}
+  TTS_BASE_URL: ${TTS_BASE_URL:-}
+  TTS_API_KEY: ${TTS_API_KEY:-}
+  TTS_MODEL: ${TTS_MODEL:-}
+  TTS_VOICE: ${TTS_VOICE:-}
 
 services:
   livekit:
-    image: livekit/livekit-server:v1.13.11
+    image: livekit/livekit-server:v1.13.11@sha256:25cd902de7cacbd5f1f779f6a6ac1eae20ba8f56b0935934ce6b0ab80d1e3d20
     command: ["--config", "/etc/livekit.yaml"]
     restart: unless-stopped
     environment:
       # "key: secret" format expected by livekit-server; never hard-coded.
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY in .env}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET in .env}"
+      # Name of the key that signs the webhooks sent to the api: always the API key above.
+      LIVEKIT_WEBHOOK_API_KEY: ${LIVEKIT_API_KEY}
       # Address advertised to WebRTC clients. 127.0.0.1 works for a browser on
       # the same machine; set the host's LAN/public IP otherwise.
       NODE_IP: "${LIVEKIT_NODE_IP:-127.0.0.1}"
@@ -19,12 +55,125 @@ services:
       # Signalling and the room API stay on localhost: the dev API secret is public in the repo.
       # Docker-published ports bypass ufw, so never publish 7880 on all interfaces.
       # A tunnel or reverse proxy on the same host reaches it locally.
-      - "127.0.0.1:7880:7880"   # signalling (HTTP/WebSocket)
-      - "7881:7881"          # RTC over TCP (fallback)
-      - "7882:7882/udp"      # RTC over UDP (single mux port)
+      # Host ports can be changed with LIVEKIT_HOST_PORT_* (used by `make smoke` to avoid
+      # clashing with a running stack); the container ports and livekit.yaml stay fixed.
+      - "127.0.0.1:${LIVEKIT_HOST_PORT_SIGNAL:-7880}:7880"   # signalling (HTTP/WebSocket)
+      - "${LIVEKIT_HOST_PORT_TCP:-7881}:7881"          # RTC over TCP (fallback)
+      - "${LIVEKIT_HOST_PORT_UDP:-7882}:7882/udp"      # RTC over UDP (single mux port)
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7880/"]
       interval: 10s
       timeout: 3s
       retries: 5
       start_period: 5s
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    mem_limit: 1g
+    init: true
+    logging: *logging
+    networks: [voicelab]
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: voicelab-api:dev
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *common-env
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:-ws://localhost:7880}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TRANSCRIPT_RETENTION_DAYS: ${TRANSCRIPT_RETENTION_DAYS:-30}
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      SLACK_ALLOWED_USER_IDS: ${SLACK_ALLOWED_USER_IDS:-}
+      # Reverse proxy addresses whose X-Forwarded-* headers are trusted: the application is the
+      # only authority (validated, '*' refused). Empty: headers ignored. Behind Traefik use the
+      # normalised CIDR of the proxy network or the proxy's fixed IP (docs/docker.md).
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
+    volumes:
+      - voicelab-data:/data
+    ports:
+      # Localhost only by default; see docs/docker.md to expose it behind a reverse proxy.
+      - "${API_PUBLISH_ADDR:-127.0.0.1}:${API_PUBLISH_PORT:-8000}:8000"
+    depends_on:
+      livekit:
+        condition: service_healthy
+      # No dispatch before the worker has registered ("no servers available" otherwise).
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 30s
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 512m
+    stop_grace_period: 30s
+    logging: *logging
+    networks: [voicelab]
+
+  agent:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.agent
+    image: voicelab-agent:dev
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *common-env
+      AGENT_TURN_DETECTOR: ${AGENT_TURN_DETECTOR:-auto}
+      AGENT_LLM_READ_TIMEOUT_S: ${AGENT_LLM_READ_TIMEOUT_S:-}
+    # The worker does not open the database before T-034; the volume is mounted already because
+    # T-034 persists transcripts and latencies from the worker (same local volume, same host).
+    volumes:
+      - voicelab-data:/data
+    # Not published: the health endpoint (8081) is only used by the healthcheck and by `api`.
+    depends_on:
+      livekit:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/', timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+      start_period: 40s
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    # Sizing (docs/agent-worker.md, docs/docker.md): about 1 GB for the inference process plus
+    # about 240 MB per call; one idle prewarmed process per CPU.
+    mem_limit: 3g
+    # SIGTERM drains the running calls: the grace period must cover the longest call
+    # (profile max_duration, 600 s by default; up to 3600 s).
+    stop_signal: SIGTERM
+    stop_grace_period: 11m
+    logging: *logging
+    networks: [voicelab]
+
+networks:
+  voicelab:
+    driver: bridge
+    # To trust a reverse proxy by network (TRUSTED_PROXY_IPS) the subnet must be known: either
+    # read it (docs/docker.md) or pin it here (choose a range free on your host):
+    # ipam:
+    #   config:
+    #     - subnet: 172.29.0.0/24
+
+volumes:
+  # SQLite database. WAL needs a LOCAL named volume on ONE host (never NFS or a network share).
+  voicelab-data:
