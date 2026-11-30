@@ -363,6 +363,24 @@ describe("JoinController", () => {
     expect(c.getState().phase).toBe("connected");
   });
 
+  it("cancel while the key is being exchanged drops the key and ignores the late answer", async () => {
+    let answer: (r: ExchangeResult) => void = () => undefined;
+    const h = harness({ exchange: () => new Promise<ExchangeResult>((resolve) => (answer = resolve)) });
+    const c = new JoinController(h.deps);
+    c.init(PARAMS);
+    const started = c.start();
+    await vi.waitFor(() => expect(c.getState().phase).toBe("exchanging"));
+    c.cancel();
+    expect(h.calls).toContain("release"); // no in-memory copy of the key is left
+    expect(c.getState().phase).toBe("ended");
+    answer({ ok: true, credentials: CREDS });
+    await started;
+    expect(h.calls).not.toContain("connect");
+    expect(c.getState().phase).toBe("ended");
+    await c.start(); // nothing to retry with
+    expect(h.calls.filter((x) => x === "exchange")).toHaveLength(1);
+  });
+
   it("cancel while connecting closes the late session and ends the call", async () => {
     let finish: () => void = () => undefined;
     const h = harness({ connect: () => new Promise<void>((resolve) => (finish = resolve)) });

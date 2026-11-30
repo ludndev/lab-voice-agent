@@ -255,6 +255,7 @@ export class JoinController {
       return;
     }
     this.credentials = undefined;
+    if (phase === "exchanging") this.spendKey(); // the request is on its way: the key must not be reused
     this.set({ phase: "ended", end: { kind: "hangup", message: endMessage("hangup") }, reconnecting: false });
   }
 

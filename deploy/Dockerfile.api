@@ -18,7 +18,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     CI=1
 WORKDIR /admin
 # pnpm comes from the "packageManager" field of package.json (corepack), never from `latest`.
-COPY admin/package.json admin/pnpm-lock.yaml ./
+# pnpm-workspace.yaml carries the `overrides` recorded in the lockfile: without it, --frozen-lockfile fails.
+COPY admin/package.json admin/pnpm-lock.yaml admin/pnpm-workspace.yaml ./
 RUN corepack enable \
  && corepack prepare --activate
 RUN --mount=type=cache,id=voicelab-pnpm-store,target=/root/.local/share/pnpm/store \
