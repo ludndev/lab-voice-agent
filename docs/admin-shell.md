@@ -1,6 +1,6 @@
 # Admin : coque, navigation et connexion (T-050)
 
-Ce document complète [admin-scaffold.md](admin-scaffold.md). Il décrit la coque de l'administration (`/admin/`), l'écran de clé d'administration et la gestion des erreurs de l'API. Les pages de contenu arrivent avec T-051 (tableau de bord, appels) et T-052 (agent, providers, canaux, paramètres).
+Ce document complète [admin-scaffold.md](admin-scaffold.md). Il décrit la coque de l'administration (`/admin/`), l'écran de clé d'administration et la gestion des erreurs de l'API. Les pages de contenu arrivent avec T-051 (tableau de bord, appels) et T-052 (agent, providers, canaux, paramètres : voir [admin-pages.md](admin-pages.md)).
 
 ## Structure
 

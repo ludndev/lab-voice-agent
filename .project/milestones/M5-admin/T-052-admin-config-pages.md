@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-050
 - **Branch:** `feat/t-052-admin-config-pages`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 Forms with accessible labels, Test button with latency, key present/absent, FR UI.
