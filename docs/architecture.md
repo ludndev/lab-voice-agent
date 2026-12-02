@@ -15,7 +15,7 @@ Un seul package Python, `voicelab`, avec quatre sous-paquets :
 | `voicelab.agent` | worker LiveKit Agents | utilise `core` ; jamais Slack |
 | `voicelab.channels` | adaptateurs de canaux (`slack/` en V1) | implémente `channels.base.Channel` |
 
-L'interface `Channel` et le port `CallsPort` sont définis dans `voicelab/channels/base.py`. Ajouter un canal revient à écrire un nouvel adaptateur.
+L'interface `Channel` et le port `CallsPort` sont définis dans `voicelab/channels/base.py`. Ajouter un canal revient à écrire un nouvel adaptateur. L'adaptateur Slack (T-040, [slack-adapter.md](slack-adapter.md)) est le seul module qui importe `slack_sdk` et `slack_bolt` (un test le vérifie) ; le lifespan de l'API le construit quand `SLACK_BOT_TOKEN` et `SLACK_APP_TOKEN` sont définis, le démarre en tâche de fond (une panne Slack n'empêche jamais l'API de démarrer) et l'arrête à l'extinction.
 
 ## Cycle de vie d'un appel
 

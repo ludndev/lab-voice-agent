@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-012, T-031
 - **Branch:** `feat/t-040-slack-adapter`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 channels/slack/: calls.add/update/end, participants add/remove, call block, DM open, retries, user search, fills the Slack connection field of /v1/status, and the GET /v1/channels/{channel}/users route; permanent Slack error sets call to failed with an explicit event. Single worker for Socket Mode.

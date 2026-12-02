@@ -13,7 +13,19 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from voicelab.api import agent, app_settings, calls, docs, health, join, providers, status, webhooks
+from voicelab.api import (
+    agent,
+    app_settings,
+    calls,
+    channels,
+    docs,
+    health,
+    join,
+    providers,
+    slack_events,
+    status,
+    webhooks,
+)
 
 ROUTERS: list[APIRouter] = [
     health.router,
@@ -22,7 +34,9 @@ ROUTERS: list[APIRouter] = [
     providers.router,
     app_settings.router,
     calls.router,
+    channels.router,
     join.router,  # public: one-time join key in the body
     webhooks.router,  # public: LiveKit signature
+    slack_events.router,  # public: Slack signature (HTTP mode only, 404 otherwise)
     docs.router,
 ]

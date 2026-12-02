@@ -14,6 +14,7 @@ Toutes les routes passent par `v1_router(...)` : `Authorization: Bearer <ADMIN_A
 | PUT | `/v1/providers/{kind}` | `updateProvider` | providers |
 | POST | `/v1/providers/{kind}/test` | `testProvider` | providers |
 | GET | `/v1/settings` | `getSettings` | settings |
+| GET | `/v1/channels/{channel}/users` | `searchChannelUsers` | channels |
 
 ## `GET /v1/status`
 
@@ -21,7 +22,7 @@ Répond toujours `200` : une dépendance en panne est signalée dans le corps (p
 
 - `api` : `version`, `uptime_s` (depuis la création de l'application), `database_ok` (`SELECT 1`).
 - `livekit.reachable` : même sonde que `/readyz` (`get_livekit_probe`, délai de 2 s). Aucune URL n'est renvoyée.
-- `channels` : liste `[{name, connected: bool|null, detail}]` fournie par l'interface `ChannelStatusProvider` (`voicelab/core/channel_status.py`). Aucun adaptateur n'existe : la liste est vide. T-040 (Slack) surcharge la dépendance `get_channel_status_provider`. `connected: null` signifie inconnu ou non configuré. Une erreur du fournisseur donne une entrée `status_unavailable`.
+- `channels` : liste `[{name, connected: bool|null, detail}]` fournie par l'interface `ChannelStatusProvider` (`voicelab/core/channel_status.py`). Depuis T-040, `RegistryChannelStatuses` (installé par `create_app` comme dépendance `get_channel_status_provider`) interroge chaque adaptateur du registre (le canal de développement `web` est omis) : Slack apparaît `connected: true` (`socket mode`), `false` (`connecting`, `disconnected`, `error: <code Slack>`) ou `null` avec `not_configured` quand les jetons manquent (voir [slack-adapter.md](slack-adapter.md)). `connected: null` signifie inconnu ou non configuré. Une erreur d'un adaptateur donne une entrée `status_unavailable`.
 - `providers` : pour `llm`, `stt`, `tts` : `key_present` (booléen, lu dans l'environnement) et `last_test` (champ `provider_config.last_test`, écrit par `POST /v1/providers/{kind}/test` ; voir la forme stockée plus bas).
 
 Les logs de dépendance en échec ne contiennent que le nom de la classe de l'exception.

@@ -2,6 +2,8 @@
 
 Objectif : savoir, sur un vrai workspace, si une carte d'appel s'affiche et si son bouton ouvre notre `join_url` (questions 1 et 2). Un NON sur Q1 ou Q2 arrête tout le projet (voir `.project/README.md`). Les réponses sont à remplir par toi (ticket T-012) ; ce document est livré avec les réponses vides.
 
+L'adaptateur de production (T-040) est décrit dans [slack-adapter.md](slack-adapter.md) : ses réglages `SLACK_CALL_CREATED_BY` et `SLACK_CALL_INVITE_USER` permettent d'appliquer les réponses Q3 et Q5 sans modifier le code.
+
 Le code du spike : `scripts/slack_spike.py` (app Bolt asynchrone en Socket Mode, une seule connexion). Le manifest : `backend/src/voicelab/channels/slack/manifest.yaml`.
 
 ## 1. Créer l'app Slack depuis le manifest
