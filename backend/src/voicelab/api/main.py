@@ -40,6 +40,7 @@ from voicelab.core.seed import seed_defaults
 from voicelab.core.services.calls import CallService
 from voicelab.core.services.lifecycle import CallLifecycle, sweep_stale_calls
 from voicelab.core.services.livekit import LiveKitRoomManager, RealLiveKitClient
+from voicelab.core.services.retention import run_purge_loop
 
 API_VERSION = "0.1.0"
 API_DESCRIPTION = (
@@ -144,10 +145,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 _startup_sweep(session_factory, lifecycle, rooms), name="startup-sweep"
             )
             app.state.sweep_task = sweep_task
+        # Transcript retention: purge at startup, then hourly. Not awaited (never delays the
+        # startup) and cancelled on shutdown.
+        purge_task = asyncio.create_task(
+            run_purge_loop(
+                session_factory, settings.transcript_retention_days, lambda: app.state.clock()
+            ),
+            name="transcript-purge",
+        )
+        app.state.purge_task = purge_task
         log.info("api_started", app_env=settings.app_env)
         try:
             yield
         finally:
+            purge_task.cancel()
+            await asyncio.gather(purge_task, return_exceptions=True)
             if sweep_task is not None:
                 sweep_task.cancel()
                 await asyncio.gather(sweep_task, return_exceptions=True)

@@ -54,7 +54,7 @@ Lecture défensive (`core/services/call_metrics.py`) : une charge qui n'est pas 
 
 ## `DELETE /v1/calls/{call_id}/transcript`
 
-Supprime les tours de transcription. `204`, idempotent. Un événement `transcript.deleted` (`{"turns": n}`, jamais de texte) n'est écrit que si des tours ont été supprimés. Inconnu : `404`.
+Supprime les tours de transcription (chemin manuel ; la purge automatique est décrite dans [transcripts.md](transcripts.md)). `204`, idempotent. Un événement `transcript.deleted` (`{"turns": n}`, jamais de texte) n'est écrit que si des tours ont été supprimés. Inconnu : `404`.
 
 ## `POST /v1/calls/{call_id}/join` (public)
 

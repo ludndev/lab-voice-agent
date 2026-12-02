@@ -11,7 +11,9 @@ Ticket T-033. Code dans `backend/src/voicelab/agent/`. Le worker s'enregistre au
 | `prompt.py` | Instructions, message de contexte du motif, accueil, phrases fixes | non |
 | `tools.py` | Registre d'outils (`end_call`, `get_current_time`) | oui (`function_tool`) |
 | `lifecycle.py` | Règles de fin de session, minuteurs annulables, horloge injectable | non |
-| `observer.py` | `SessionObserver` : point d'accroche de T-034 (transcription, latences) | non |
+| `observer.py` | `SessionObserver` : points d'accroche (tours, usage, fermeture, vidage) | non |
+| `recorder.py` | `TranscriptRecorder` : tours et latences en lignes `transcript_turn` / `call_event` (T-034, voir [transcripts.md](transcripts.md)) | non |
+| `persist.py` | `TranscriptWriter` : file, écrivain unique, réessais, insertions idempotentes | non |
 
 ## Déroulement d'un job
 
@@ -26,8 +28,7 @@ Ticket T-033. Code dans `backend/src/voicelab/agent/`. Le worker s'enregistre au
 
 ## Ce que l'agent ne fait pas
 
-- Il n'écrit **jamais** en base et ne touche jamais à l'état de l'appel : l'API le fait à partir des webhooks LiveKit. `end_call` demande seulement au worker de terminer la session.
-- Pas de persistance des tours ni des latences (T-034, via `SessionObserver`).
+- Il ne touche **jamais** à l'état de l'appel : l'API le fait à partir des webhooks LiveKit. `end_call` demande seulement au worker de terminer la session. Sa seule écriture en base (T-034) : des `INSERT` dans `transcript_turn` et `call_event`, en tâche de fond, sans jamais bloquer ni faire échouer l'appel (voir [transcripts.md](transcripts.md)).
 - Pas de dispatch automatique, pas de clé dans les métadonnées, pas de texte de transcription ni de motif dans les journaux.
 - Pas de choix de fournisseur STT/TTS en dur : tout vient des métadonnées (la décision du propriétaire pour le STT/TTS cloud de la V1 reste ouverte, voir [providers.md](providers.md)).
 - Pas d'enregistrement audio (`record=False`), pas de service LiveKit Cloud (voir « Dérives »).
@@ -43,7 +44,7 @@ Ticket T-033. Code dans `backend/src/voicelab/agent/`. Le worker s'enregistre au
   ...motif...
   </call_reason>
   ```
-- Historique du modèle : avec un motif, l'accueil parlé contient le motif mais est dit avec `add_to_chat_ctx=False` (sinon le texte de l'utilisateur apparaîtrait comme un tour de l'assistant, hors des délimiteurs). Une ligne fixe d'assistant sans motif (`build_greeting_note`) le remplace dans le contexte initial, après le message utilisateur délimité : le motif n'existe donc dans le contexte du modèle que dans `<call_reason>`. Conséquence pour T-034 : cet accueil ne passe pas par `conversation_item_added` ; sans motif, l'accueil du profil est dans l'historique comme d'habitude. Le visiteur reçoit bien l'accueil avec le motif (sous-titre publié par l'agent, vérifié).
+- Historique du modèle : avec un motif, l'accueil parlé contient le motif mais est dit avec `add_to_chat_ctx=False` (sinon le texte de l'utilisateur apparaîtrait comme un tour de l'assistant, hors des délimiteurs). Une ligne fixe d'assistant sans motif (`build_greeting_note`) le remplace dans le contexte initial, après le message utilisateur délimité : le motif n'existe donc dans le contexte du modèle que dans `<call_reason>`. Conséquence : cet accueil ne passe pas par `conversation_item_added`, donc le worker l'enregistre lui-même (callback de fin du `SpeechHandle` de `say`, voir [transcripts.md](transcripts.md)) ; sans motif, l'accueil du profil est dans l'historique comme d'habitude. Le visiteur reçoit bien l'accueil avec le motif (sous-titre publié par l'agent, vérifié).
 - Accueil (`build_greeting`) dit dès que l'humain a rejoint : avec motif « Bonjour, j'appelle pour : <motif>. » (fr) ou « Hello, I'm calling about: <motif>. » (en), qui remplace l'accueil du profil (il répéterait « Bonjour ») ; sans motif, l'accueil du profil, ou celui par défaut de la langue s'il est vide.
 - Langue : `fr` par défaut, `en` accepté ; elle règle le suffixe, l'accueil, les phrases fixes et la langue du STT (factory).
 
@@ -88,13 +89,14 @@ Chaque callback est borné à 20 s : un callback bloqué ne bloque pas le worker
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Identifiants du serveur LiveKit (lus par `Settings`, passés au worker) |
 | `LLM_API_KEY`, `STT_API_KEY`, `TTS_API_KEY` | Clés des providers (jamais dans les métadonnées ni en base) |
 | `LLM_BASE_URL`, `LLM_MODEL`, `STT_*`, `TTS_*` | Surcharges d'environnement, voir [providers.md](providers.md) (l'API les fusionne déjà dans les métadonnées) |
+| `DATABASE_URL` | Base partagée avec l'API (transcription et latences, T-034) |
 | `AGENT_TURN_DETECTOR` | `auto`, `vad` ou `multilingual` |
 | `AGENT_LLM_READ_TIMEOUT_S` | Relève le délai de lecture du LLM (5 s par défaut du plugin), pour un modèle local lent |
 | `APP_ENV` | `dev`, `test`, `prod` |
 
 Journaux : `livekit.agents` écrit le texte des tours et les transcriptions (`lk.pii.text`, `lk.pii.user_transcript`) en DEBUG, niveau par défaut de `make dev-agent`. `configure_agent_logging` (appelée au démarrage de chaque job) remonte les loggers `livekit`, `livekit.agents` et ceux des plugins à INFO au moins, quel que soit `--log-level`, et un filtre jette tout enregistrement portant un champ `lk.pii.*` (cela retire aussi l'identité du participant et le nom de room de la ligne « RoomIO linked »). Vérifié avec un vrai `dev` et un faux serveur TTS : sans le correctif, le texte de l'accueil figure dans les journaux ; avec, ni le motif, ni l'accueil, ni `lk.pii` n'y figurent. Limite : `--log-level debug` ne donne donc plus les détails DEBUG de LiveKit ; on déboguera avec les niveaux de `voicelab.*` ou un correctif local.
 
-Le worker n'ouvre pas la base : `DATABASE_URL` n'est pas nécessaire avant T-034. Un `HTTPS_PROXY` ou `HTTP_PROXY` dans l'environnement est repris par le worker pour **tous** ses appels, y compris la connexion à `LIVEKIT_URL` (observé : erreur 405 vers un serveur local derrière le proxy) : le retirer pour le processus agent.
+Le worker ouvre la base pour la transcription (T-034) : `DATABASE_URL` doit être celle de l'API (même volume nommé en SQLite, voir [transcripts.md](transcripts.md)). Sans schéma ou sans base joignable, l'appel n'est pas affecté : les lignes sont abandonnées après un délai borné. Un `HTTPS_PROXY` ou `HTTP_PROXY` dans l'environnement est repris par le worker pour **tous** ses appels, y compris la connexion à `LIVEKIT_URL` (observé : erreur 405 vers un serveur local derrière le proxy) : le retirer pour le processus agent.
 
 ## Lancer
 

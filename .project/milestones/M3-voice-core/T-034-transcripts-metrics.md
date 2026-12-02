@@ -4,7 +4,7 @@
 - **Type:** pr  <!-- pr = delivered by a pull request; manual = needs the user or a real environment -->
 - **Depends on:** T-033, T-031
 - **Branch:** `feat/t-034-transcripts-metrics`
-- **Status:** todo
+- **Status:** done
 
 ## Scope
 transcript_turn + call_event latency (STT/LLM first token/TTS first byte, interruptions); transcript retention (TRANSCRIPT_RETENTION_DAYS) plus purge job.

@@ -1,8 +1,8 @@
 """Where transcript and latency persistence (T-034) plugs into the worker.
 
-T-033 writes nothing to the database. The worker calls the methods of a `SessionObserver`; the
-default `NoopObserver` ignores everything. T-034 provides an implementation that writes
-`transcript_turn` and `call_event` rows and passes it to `run_call(..., observer=...)`.
+The worker calls the methods of a `SessionObserver`; the default `NoopObserver` ignores
+everything. `recorder.TranscriptRecorder` is the implementation that writes `transcript_turn` and
+`call_event` rows; `entrypoint` passes it to `run_call(..., observer=...)`.
 
 Events of the installed livekit-agents 1.9.0 behind each method (docs/agent-worker.md):
 
@@ -14,6 +14,9 @@ Events of the installed livekit-agents 1.9.0 behind each method (docs/agent-work
   The session event `metrics_collected` is deprecated in 1.9.0 and is not used.
 - `on_usage`: session event `session_usage_updated` (cumulative per-model usage).
 - `on_closed`: session event `close`.
+
+The greeting spoken with a reason is said with `add_to_chat_ctx=False`: it never fires
+`conversation_item_added`, so the worker reports it itself through `on_turn` (`greeting=True`).
 
 Observer methods are called on the event loop from LiveKit callbacks: they must return quickly
 (schedule a task for any I/O) and must not raise (the worker swallows and logs exceptions).
@@ -37,11 +40,14 @@ class TurnRecord:
     created_at: float  # epoch seconds (LiveKit event time)
     interrupted: bool = False
     metrics: Mapping[str, Any] = field(default_factory=dict)
+    greeting: bool = False  # the explicit greeting turn (no metrics, no latency event)
 
 
 @runtime_checkable
 class SessionObserver(Protocol):
     def on_started(self, call_id: str, language: str) -> None: ...
+
+    def on_human_joined(self, call_id: str) -> None: ...
 
     def on_turn(self, turn: TurnRecord) -> None: ...
 
@@ -49,11 +55,18 @@ class SessionObserver(Protocol):
 
     def on_closed(self, call_id: str, reason: str) -> None: ...
 
+    async def aclose(self, timeout_s: float) -> None:
+        """Flush what is pending, within `timeout_s`. Never raises."""
+        ...
+
 
 class NoopObserver:
     """Default observer: does nothing."""
 
     def on_started(self, call_id: str, language: str) -> None:
+        return None
+
+    def on_human_joined(self, call_id: str) -> None:
         return None
 
     def on_turn(self, turn: TurnRecord) -> None:
@@ -63,4 +76,7 @@ class NoopObserver:
         return None
 
     def on_closed(self, call_id: str, reason: str) -> None:
+        return None
+
+    async def aclose(self, timeout_s: float) -> None:
         return None
