@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Lab: voice AI agent callable from Slack (FastAPI + LiveKit)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "fastapi>=0.165,<0.166",
+  "fastapi>=0.165.1,<0.166",
   "uvicorn[standard]>=0.55,<0.56",
   "pydantic>=2.14,<3",
   "pydantic-settings>=2.16,<3",
