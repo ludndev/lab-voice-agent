@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
@@ -82,7 +82,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
@@ -168,7 +168,7 @@ jobs:
         run: bash scripts/check_images.sh
       # uv gives the smoke test its LiveKit SDK: it then also runs a web-channel call end to end
       # (scripts/smoke_call.py: create, join, real participant, signed webhook, hangup).
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
