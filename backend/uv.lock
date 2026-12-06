@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -1675,16 +1675,16 @@ wheels = [
 
 [[package]]
 name = "scalar-fastapi"
-version = "1.12.0"
+version = "1.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/6c/df0a04b65d47849459a6966fc9a2e7187b02a789719c689bf2eefe962d1b/scalar_fastapi-1.12.0.tar.gz", hash = "sha256:233ff207cd1657be180871684dd4a5fdd16c7751136209d310f3178318bb4344", size = 12163, upload-time = "2026-11-26T17:04:33.609Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e0/ab/b42e838834b786337721e2ecb60ea118ce5440300f87184be2a0e42b2b5e/scalar_fastapi-1.13.1.tar.gz", hash = "sha256:4d63c156e2be105120da517d653f3bae248f153627f33584cd89f6e7191f41a0", size = 12361, upload-time = "2026-12-03T13:56:36.532Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8e/e7/c7f0f286ce317b1d56a7a9708cc81407cb09fc6ded18cebb7847438bc1d6/scalar_fastapi-1.12.0-py3-none-any.whl", hash = "sha256:1eecf6021779907233e45261429ab77bf4ab5a1b33a48fb021aa4706042cbc91", size = 9109, upload-time = "2026-11-26T17:04:32.603Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/4a/e162446539f32a01307c11ce225337e3578a41df0d65c079ca1921ba4c85/scalar_fastapi-1.13.1-py3-none-any.whl", hash = "sha256:d00cb3c6182c6e8708201c2e7d7858e8fd729283c19ba36c7bd96f21ecfda895", size = 9187, upload-time = "2026-12-03T13:56:35.581Z" },
 ]
 
 [[package]]
@@ -2025,7 +2025,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pydantic-settings", specifier = ">=2.16,<3" },
     { name = "python-ulid", specifier = ">=4.2,<5" },
-    { name = "scalar-fastapi", specifier = ">=1.12,<2" },
+    { name = "scalar-fastapi", specifier = ">=1.13.1,<2" },
     { name = "slack-bolt", specifier = ">=1.30,<2" },
     { name = "slack-sdk", specifier = ">=3.48,<4" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.9,<2.2" },
